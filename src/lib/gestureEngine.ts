@@ -9,7 +9,7 @@ export type RecognizedGestureName =
   | 'Thumb_Up'
   | 'Closed_Fist'
   | 'None'
-  | string;
+  | (string & {});
 
 export interface GestureFrame {
   gesture: RecognizedGestureName | null;

@@ -173,11 +173,12 @@ describe('API handlers (/api/intent, /api/assist, /api/health)', () => {
 
   it('performs one repair retry on invalid Gemini output and returns generic 502 on model error or repeated invalid output', async () => {
     // Case 1: first output invalid JSON, repair attempt succeeds
+    const generateJsonMock = vi
+      .fn<GeminiClient['generateJson']>()
+      .mockResolvedValueOnce('not json at all')
+      .mockResolvedValueOnce(JSON.stringify(VALID_INTENT_RESPONSE));
     const repairClient: GeminiClient = {
-      generateJson: vi
-        .fn()
-        .mockResolvedValueOnce('not json at all')
-        .mockResolvedValueOnce(JSON.stringify(VALID_INTENT_RESPONSE)),
+      generateJson: generateJsonMock,
     };
     const repairHandler = createIntentHandler({
       geminiService: createGeminiService({ client: repairClient, model: 'gemini-3.8-flash' }),
@@ -185,7 +186,7 @@ describe('API handlers (/api/intent, /api/assist, /api/health)', () => {
     });
     const repairedRes = await repairHandler(postRequest('http://localhost/api/intent', VALID_INTENT_PAYLOAD));
     expect(repairedRes.status).toBe(200);
-    expect(repairClient.generateJson).toHaveBeenCalledTimes(2);
+    expect(generateJsonMock).toHaveBeenCalledTimes(2);
 
     // Case 2: repair still fails schema -> generic 502
     const badBothClient: GeminiClient = {
