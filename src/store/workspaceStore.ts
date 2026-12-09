@@ -3,13 +3,14 @@ import {
   createActionDispatcher,
   type Action,
   type ActionDispatcher,
+  type AskAiMode,
   type InputSource,
 } from '../lib/actions';
 import {
   buildOfflineAssistReply,
   resolveEffectiveStep,
   type EffectiveStep,
-  type OfflineAssistReply,
+  type StepAssistReply,
 } from '../lib/offlineAssist';
 import { SAMPLE_WORKSPACES } from '../lib/sampleWorkspaces';
 import {
@@ -55,7 +56,9 @@ export interface WorkspaceState {
   preferences: Preferences;
   timerSecondsRemaining: number | null;
   timerRunning: boolean;
-  aiResponse: OfflineAssistReply | null;
+  aiResponse: StepAssistReply | null;
+  pendingAskAi: { mode: AskAiMode } | null;
+  confirmSignalCounter: number;
   liveAnnouncement: string;
   storageNotice: string | null;
   lastActionSource: InputSource | null;
@@ -78,6 +81,10 @@ export type WorkspaceSystemAction =
   | { type: 'TOGGLE_TIMER_RUNNING' }
   | { type: 'CLEAR_TIMER' }
   | { type: 'CLOSE_AI_PANEL' }
+  | { type: 'SET_AI_RESPONSE'; reply: StepAssistReply }
+  | { type: 'USE_OFFLINE_ASSIST'; mode: AskAiMode }
+  | { type: 'SET_LISTENING'; listening: boolean; announcement?: string }
+  | { type: 'ANNOUNCE'; message: string }
   | { type: 'RECORD_ACTION_SOURCE'; source: InputSource };
 
 export type StoreAction = Action | WorkspaceSystemAction;
@@ -129,6 +136,8 @@ export function createStateFromPersisted(
     timerSecondsRemaining: null,
     timerRunning: false,
     aiResponse: null,
+    pendingAskAi: null,
+    confirmSignalCounter: 0,
     liveAnnouncement: '',
     storageNotice,
     lastActionSource: null,
@@ -468,10 +477,24 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
         isListening: nextListening,
         inputMode: nextListening ? 'voice' : state.inputMode,
         liveAnnouncement: nextListening
-          ? 'Voice listening standby enabled. Microphone capture connects in a later phase; keyboard and touch remain active.'
-          : 'Voice listening standby turned off.',
+          ? 'Voice listening enabled.'
+          : 'Voice listening turned off.',
       };
     }
+
+    case 'SET_LISTENING':
+      return {
+        ...state,
+        isListening: action.listening,
+        inputMode: action.listening ? 'voice' : state.inputMode,
+        liveAnnouncement: action.announcement ?? state.liveAnnouncement,
+      };
+
+    case 'ANNOUNCE':
+      return {
+        ...state,
+        liveAnnouncement: action.message,
+      };
 
     case 'LOCK_TOGGLE': {
       const nextLocked = !state.locked;
@@ -707,12 +730,47 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
 
     case 'ASK_AI': {
       if (!state.workspace) return state;
+      return {
+        ...state,
+        pendingAskAi: { mode: action.mode },
+        liveAnnouncement: `Confirm AI ${action.mode} request or cancel.`,
+      };
+    }
+
+    case 'CONFIRM': {
+      if (!state.pendingAskAi) return state;
+      return {
+        ...state,
+        confirmSignalCounter: state.confirmSignalCounter + 1,
+      };
+    }
+
+    case 'CANCEL': {
+      if (!state.pendingAskAi) return state;
+      return {
+        ...state,
+        pendingAskAi: null,
+        liveAnnouncement: 'AI request cancelled.',
+      };
+    }
+
+    case 'SET_AI_RESPONSE':
+      return {
+        ...state,
+        pendingAskAi: null,
+        aiResponse: action.reply,
+        liveAnnouncement: `${action.reply.title} ready.`,
+      };
+
+    case 'USE_OFFLINE_ASSIST': {
+      if (!state.workspace) return state;
       const activeStep = state.workspace.steps[state.activeStepIndex];
       if (!activeStep) return state;
       const effective = resolveEffectiveStep(activeStep, state.edits);
       const reply = buildOfflineAssistReply(action.mode, effective, state.workspace.title);
       return {
         ...state,
+        pendingAskAi: null,
         aiResponse: reply,
         liveAnnouncement: `${reply.title} ready.`,
       };

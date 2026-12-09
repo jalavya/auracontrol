@@ -54,14 +54,16 @@ describe('AuraControl App integration and accessibility', () => {
     await user.keyboard('1');
     expect(screen.getByRole('button', { name: /Voice Standby On/i })).toBeInTheDocument();
 
-    // 3 -> ASK_AI
+    // 3 -> ASK_AI opens confirmation dialog
     await user.keyboard('3');
-    expect(screen.getByRole('region', { name: /Offline step helper response/i })).toBeInTheDocument();
+    const askDialog = screen.getByRole('dialog', { name: /Ask Gemini about/i });
+    await user.click(within(askDialog).getByRole('button', { name: /Use Offline Helper/i }));
+    expect(screen.getByRole('region', { name: /Step helper response/i })).toBeInTheDocument();
 
     // Escape closes AI helper panel
     await user.keyboard('{Escape}');
     expect(
-      screen.queryByRole('region', { name: /Offline step helper response/i }),
+      screen.queryByRole('region', { name: /Step helper response/i }),
     ).not.toBeInTheDocument();
 
     // Editing inside an input must NOT fire single-key shortcuts like '2'

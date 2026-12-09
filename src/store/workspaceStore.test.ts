@@ -165,6 +165,10 @@ describe('workspaceStore reducer and persistence', () => {
     expect(state.inputMode).toBe('voice');
 
     state = workspaceReducer(state, { type: 'ASK_AI', mode: 'summarize' });
+    expect(state.pendingAskAi).toEqual({ mode: 'summarize' });
+
+    state = workspaceReducer(state, { type: 'USE_OFFLINE_ASSIST', mode: 'summarize' });
+    expect(state.pendingAskAi).toBeNull();
     expect(state.aiResponse?.isDemoOffline).toBe(true);
     expect(state.aiResponse?.mode).toBe('summarize');
 

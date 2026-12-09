@@ -14,7 +14,7 @@ import type { ActionDispatcher, AskAiMode } from '../lib/actions';
 import {
   formatDurationLabel,
   type EffectiveStep,
-  type OfflineAssistReply,
+  type StepAssistReply,
 } from '../lib/offlineAssist';
 import { MAX_STEP_DETAIL_LENGTH, MAX_STEP_TITLE_LENGTH } from '../lib/schemas';
 
@@ -27,7 +27,7 @@ export interface StepCardProps {
   focusRequestCounter: number;
   timerSecondsRemaining: number | null;
   timerRunning: boolean;
-  aiResponse: OfflineAssistReply | null;
+  aiResponse: StepAssistReply | null;
   dispatchAction: ActionDispatcher;
   onToggleTimer: () => void;
   onClearTimer: () => void;
@@ -340,7 +340,7 @@ export function StepCard({
         {aiResponse && aiResponse.stepId === step.id ? (
           <div
             role="region"
-            aria-label="Offline step helper response"
+            aria-label="Step helper response"
             className="aura-subtle rounded-xl p-4 space-y-2"
           >
             <div className="flex items-start justify-between gap-3">
@@ -348,11 +348,17 @@ export function StepCard({
                 <span
                   className="inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold"
                   style={{
-                    backgroundColor: 'var(--status-warn-bg)',
-                    color: 'var(--status-warn-text)',
+                    backgroundColor: aiResponse.isDemoOffline
+                      ? 'var(--status-warn-bg)'
+                      : 'var(--status-success-bg)',
+                    color: aiResponse.isDemoOffline
+                      ? 'var(--status-warn-text)'
+                      : 'var(--status-success-text)',
                   }}
                 >
-                  Offline Step Helper (Demo — No AI Call)
+                  {aiResponse.isDemoOffline
+                    ? 'Offline Step Helper (Demo — No AI Call)'
+                    : 'Gemini AI Step Helper'}
                 </span>
                 <h3 className="text-base font-bold">{aiResponse.title}</h3>
               </div>
@@ -366,6 +372,13 @@ export function StepCard({
               </button>
             </div>
             <p className="text-sm">{aiResponse.body}</p>
+            {aiResponse.keyPoints && aiResponse.keyPoints.length > 0 ? (
+              <ul className="list-disc pl-5 text-sm space-y-1">
+                {aiResponse.keyPoints.map((point, idx) => (
+                  <li key={`${aiResponse.stepId}-kp-${String(idx)}`}>{point}</li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         ) : null}
       </div>

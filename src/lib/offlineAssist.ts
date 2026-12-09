@@ -36,19 +36,22 @@ export function formatDurationLabel(seconds: number | undefined): string {
   return `${String(mins)}m ${String(rem)}s`;
 }
 
-export interface OfflineAssistReply {
+export interface StepAssistReply {
   mode: AskAiMode;
   stepId: string;
   title: string;
   body: string;
-  isDemoOffline: true;
+  keyPoints?: string[];
+  isDemoOffline: boolean;
 }
+
+export type OfflineAssistReply = StepAssistReply;
 
 export function buildOfflineAssistReply(
   mode: AskAiMode,
   step: EffectiveStep,
   workspaceTitle: string,
-): OfflineAssistReply {
+): StepAssistReply {
   const durationHint = formatDurationLabel(step.durationSeconds);
 
   if (mode === 'summarize') {

@@ -109,20 +109,39 @@ describe('schemas', () => {
   it('validates IntentRequestSchema strictly', () => {
     expect(
       IntentRequestSchema.safeParse({
-        intent: 'Make pour-over coffee in 5 minutes',
+        goal: 'Make pour-over coffee in 5 minutes',
+        stepCount: 5,
+        language: 'en',
         context: 'Single cup ceramic dripper',
       }).success,
     ).toBe(true);
 
-    expect(IntentRequestSchema.safeParse({ intent: 'hi' }).success).toBe(false);
     expect(
       IntentRequestSchema.safeParse({
-        intent: 'a'.repeat(MAX_INTENT_LENGTH + 1),
+        goal: 'hi',
+        stepCount: 5,
+        language: 'en',
       }).success,
     ).toBe(false);
     expect(
       IntentRequestSchema.safeParse({
-        intent: 'Valid intent',
+        goal: 'Valid goal',
+        stepCount: 2,
+        language: 'en',
+      }).success,
+    ).toBe(false);
+    expect(
+      IntentRequestSchema.safeParse({
+        goal: 'a'.repeat(MAX_INTENT_LENGTH + 1),
+        stepCount: 5,
+        language: 'en',
+      }).success,
+    ).toBe(false);
+    expect(
+      IntentRequestSchema.safeParse({
+        goal: 'Valid intent',
+        stepCount: 5,
+        language: 'en',
         extra: 123,
       }).success,
     ).toBe(false);

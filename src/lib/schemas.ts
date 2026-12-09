@@ -11,6 +11,8 @@ export const MIN_INTENT_LENGTH = 3;
 export const MAX_INTENT_LENGTH = 500;
 export const MAX_ASSIST_QUESTION_LENGTH = 300;
 export const MAX_STEPS_COUNT = 24;
+export const MIN_GENERATED_STEPS = 3;
+export const MAX_GENERATED_STEPS = 8;
 export const MIN_TIMER_SECONDS = 5;
 export const MAX_TIMER_SECONDS = 3600;
 export const MAX_UNDO_STACK_SIZE = 50;
@@ -51,6 +53,7 @@ export const StepSchema = z
   .strict();
 
 export const WorkspaceCategorySchema = z.enum(['cooking', 'study', 'repair', 'custom']);
+export const LanguageSchema = z.enum(['en', 'hi']);
 
 export const WorkspaceSchema = z
   .object({
@@ -66,6 +69,7 @@ export const WorkspaceSchema = z
       .min(MIN_INTENT_LENGTH, `Goal must be at least ${String(MIN_INTENT_LENGTH)} characters.`)
       .max(MAX_INTENT_LENGTH, `Goal must be at most ${String(MAX_INTENT_LENGTH)} characters.`),
     category: WorkspaceCategorySchema,
+    language: LanguageSchema.optional(),
     isDemo: z.boolean(),
     steps: z
       .array(StepSchema)
@@ -76,17 +80,44 @@ export const WorkspaceSchema = z
 
 export const IntentRequestSchema = z
   .object({
-    intent: z
+    goal: z
       .string()
       .trim()
-      .min(MIN_INTENT_LENGTH, `Intent must be at least ${String(MIN_INTENT_LENGTH)} characters.`)
-      .max(MAX_INTENT_LENGTH, `Intent must be at most ${String(MAX_INTENT_LENGTH)} characters.`),
+      .min(MIN_INTENT_LENGTH, `Goal must be at least ${String(MIN_INTENT_LENGTH)} characters.`)
+      .max(MAX_INTENT_LENGTH, `Goal must be at most ${String(MAX_INTENT_LENGTH)} characters.`),
+    stepCount: z
+      .number()
+      .int('Step count must be a whole number.')
+      .min(MIN_GENERATED_STEPS, `Step count must be at least ${String(MIN_GENERATED_STEPS)}.`)
+      .max(MAX_GENERATED_STEPS, `Step count must be at most ${String(MAX_GENERATED_STEPS)}.`),
+    language: LanguageSchema,
     context: z
       .string()
       .trim()
       .min(1)
       .max(MAX_INTENT_LENGTH, `Context must be at most ${String(MAX_INTENT_LENGTH)} characters.`)
       .optional(),
+  })
+  .strict();
+
+export const IntentResponseSchema = z
+  .object({
+    title: z
+      .string()
+      .trim()
+      .min(MIN_WORKSPACE_TITLE_LENGTH)
+      .max(MAX_WORKSPACE_TITLE_LENGTH),
+    goal: z
+      .string()
+      .trim()
+      .min(MIN_INTENT_LENGTH)
+      .max(MAX_INTENT_LENGTH),
+    category: WorkspaceCategorySchema,
+    language: LanguageSchema,
+    steps: z
+      .array(StepSchema)
+      .min(MIN_GENERATED_STEPS)
+      .max(MAX_GENERATED_STEPS),
   })
   .strict();
 
@@ -103,12 +134,30 @@ export const AssistRequestSchema = z
     stepId: StepIdSchema,
     stepTitle: StepTitleSchema,
     stepDetail: StepDetailSchema,
+    language: LanguageSchema.optional(),
     question: z
       .string()
       .trim()
       .min(1)
       .max(MAX_ASSIST_QUESTION_LENGTH, `Question must be at most ${String(MAX_ASSIST_QUESTION_LENGTH)} characters.`)
       .optional(),
+  })
+  .strict();
+
+export const AssistResponseSchema = z
+  .object({
+    title: z.string().trim().min(2).max(160),
+    answer: z.string().trim().min(4).max(2000),
+    keyPoints: z.array(z.string().trim().min(2).max(240)).min(1).max(5),
+  })
+  .strict();
+
+export const HealthResponseSchema = z
+  .object({
+    ok: z.boolean(),
+    geminiConfigured: z.boolean(),
+    modelConfigured: z.boolean(),
+    appOriginConfigured: z.boolean(),
   })
   .strict();
 
@@ -182,10 +231,14 @@ export const PersistedWorkspaceStateSchema = z
 
 export type Step = z.infer<typeof StepSchema>;
 export type WorkspaceCategory = z.infer<typeof WorkspaceCategorySchema>;
+export type LanguageCode = z.infer<typeof LanguageSchema>;
 export type Workspace = z.infer<typeof WorkspaceSchema>;
 export type IntentRequest = z.infer<typeof IntentRequestSchema>;
+export type IntentResponse = z.infer<typeof IntentResponseSchema>;
 export type AssistMode = z.infer<typeof AssistModeSchema>;
 export type AssistRequest = z.infer<typeof AssistRequestSchema>;
+export type AssistResponse = z.infer<typeof AssistResponseSchema>;
+export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 export type ThemePreference = z.infer<typeof ThemePreferenceSchema>;
 export type TextSizePreference = z.infer<typeof TextSizePreferenceSchema>;
 export type Preferences = z.infer<typeof PreferencesSchema>;

@@ -10,6 +10,8 @@ export type Action =
   | { type: 'READ' }
   | { type: 'LOCK_TOGGLE' }
   | { type: 'ASK_AI'; mode: AskAiMode }
+  | { type: 'CONFIRM' }
+  | { type: 'CANCEL' }
   | { type: 'SET_TIMER'; seconds: number }
   | { type: 'EDIT_STEP'; id: string; field: EditableStepField; value: string };
 

@@ -71,17 +71,17 @@ export function WelcomeConsent({
           </div>
           <ul className="list-disc pl-5 space-y-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
             <li>
-              <strong>Local storage only in Phase 1:</strong> Your step progress, edits, and
+              <strong>Local workspace storage:</strong> Your step progress, edits, and
               accessibility preferences are saved locally in your browser.
             </li>
             <li>
-              <strong>Camera frames never leave your device:</strong> Hand-gesture support runs
-              locally on-device when added in a later phase.
+              <strong>Camera frames never leave your device:</strong> Hand-gesture recognition runs
+              entirely in your browser via MediaPipe WebAssembly when enabled.
             </li>
             <li>
-              <strong>Future voice &amp; AI features:</strong> When enabled in later phases,
-              browser speech recognition may send audio to your browser vendor, and goal prompts
-              are sent to Gemini through our server endpoint.
+              <strong>Voice &amp; Gemini AI disclosures:</strong> Browser speech recognition may
+              send audio to your browser vendor when you turn listening on. Goal plans and
+              confirmed step-helper questions are sent to Gemini through our server API.
             </li>
           </ul>
         </div>

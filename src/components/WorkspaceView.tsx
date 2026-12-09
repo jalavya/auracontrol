@@ -1,4 +1,4 @@
-import type React from 'react';
+import { useState, type ReactElement } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -10,6 +10,7 @@ import {
   Lock,
   Mic,
   MicOff,
+  PlusCircle,
   RotateCcw,
   Trash2,
   Unlock,
@@ -19,6 +20,7 @@ import { SAMPLE_WORKSPACES } from '../lib/sampleWorkspaces';
 import type { ActionDispatcher } from '../lib/actions';
 import type { EffectiveStep } from '../lib/offlineAssist';
 import type { WorkspaceState, WorkspaceSystemAction } from '../store/workspaceStore';
+import { GoalForm } from './GoalForm';
 import { StepCard } from './StepCard';
 
 export interface WorkspaceViewProps {
@@ -35,7 +37,8 @@ export function WorkspaceView({
   effectiveSteps,
   dispatchAction,
   dispatchSystem,
-}: WorkspaceViewProps): React.ReactElement {
+}: WorkspaceViewProps): ReactElement {
+  const [goalFormOpen, setGoalFormOpen] = useState(false);
   if (state.status === 'loading') {
     return (
       <section
@@ -93,36 +96,51 @@ export function WorkspaceView({
 
   if (!state.workspace || !activeStep) {
     return (
-      <section
-        aria-labelledby="empty-workspace-heading"
-        className="aura-surface mx-auto max-w-3xl rounded-2xl p-6 sm:p-8 space-y-5"
-      >
-        <div className="space-y-2">
-          <h1 id="empty-workspace-heading" className="text-2xl font-bold">
-            No Workspace Active
-          </h1>
-          <p className="text-base" style={{ color: 'var(--text-secondary)' }}>
-            Load one of the Demo Mode sample workspaces below to practice navigation, inline
-            editing, timers, and accessibility preferences.
-          </p>
-        </div>
+      <div className="mx-auto max-w-3xl space-y-6">
+        <GoalForm
+          onWorkspaceCreated={(workspace) => {
+            dispatchSystem({ type: 'SET_WORKSPACE', workspace });
+            setGoalFormOpen(false);
+          }}
+          onFallbackToSample={() => {
+            const firstId = SAMPLE_WORKSPACES[0]?.id;
+            if (firstId) {
+              dispatchSystem({ type: 'LOAD_SAMPLE', sampleId: firstId });
+            }
+          }}
+        />
 
-        <div className="grid gap-3 sm:grid-cols-3">
-          {SAMPLE_WORKSPACES.map((sample) => (
-            <button
-              key={sample.id}
-              type="button"
-              onClick={() => {
-                dispatchSystem({ type: 'LOAD_SAMPLE', sampleId: sample.id });
-              }}
-              className="aura-btn-secondary min-h-11 rounded-xl p-4 text-left space-y-1 cursor-pointer"
-            >
-              <span className="block text-xs font-semibold uppercase">{sample.category} (Demo)</span>
-              <span className="block text-sm font-bold">{sample.title}</span>
-            </button>
-          ))}
-        </div>
-      </section>
+        <section
+          aria-labelledby="empty-workspace-heading"
+          className="aura-surface rounded-2xl p-6 sm:p-8 space-y-5"
+        >
+          <div className="space-y-2">
+            <h1 id="empty-workspace-heading" className="text-2xl font-bold">
+              No Workspace Active
+            </h1>
+            <p className="text-base" style={{ color: 'var(--text-secondary)' }}>
+              Generate a plan above or load one of the Demo Mode sample workspaces below to practice
+              navigation, inline editing, timers, and accessibility preferences.
+            </p>
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-3">
+            {SAMPLE_WORKSPACES.map((sample) => (
+              <button
+                key={sample.id}
+                type="button"
+                onClick={() => {
+                  dispatchSystem({ type: 'LOAD_SAMPLE', sampleId: sample.id });
+                }}
+                className="aura-btn-secondary min-h-11 rounded-xl p-4 text-left space-y-1 cursor-pointer"
+              >
+                <span className="block text-xs font-semibold uppercase">{sample.category} (Demo)</span>
+                <span className="block text-sm font-bold">{sample.title}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      </div>
     );
   }
 
@@ -186,17 +204,34 @@ export function WorkspaceView({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              aria-expanded={goalFormOpen}
+              onClick={() => {
+                setGoalFormOpen((prev) => !prev);
+              }}
+              className="aura-btn-secondary min-h-11 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-semibold cursor-pointer"
+            >
+              <PlusCircle className="h-4 w-4" aria-hidden="true" />
+              {goalFormOpen ? 'Hide Goal Form' : 'New AI Goal'}
+            </button>
+
             <label htmlFor="sample-switcher" className="sr-only">
               Switch Demo Workspace
             </label>
             <select
               id="sample-switcher"
-              value={state.workspace.id}
+              value={state.workspace.isDemo ? state.workspace.id : ''}
               onChange={(event) => {
-                dispatchSystem({ type: 'LOAD_SAMPLE', sampleId: event.target.value });
+                if (event.target.value) {
+                  dispatchSystem({ type: 'LOAD_SAMPLE', sampleId: event.target.value });
+                }
               }}
               className="aura-surface min-h-11 rounded-xl px-3 py-2 text-sm font-medium"
             >
+              {!state.workspace.isDemo ? (
+                <option value="">Custom AI Plan</option>
+              ) : null}
               {SAMPLE_WORKSPACES.map((sample) => (
                 <option key={sample.id} value={sample.id}>
                   Demo: {sample.title}
@@ -216,6 +251,22 @@ export function WorkspaceView({
             </button>
           </div>
         </div>
+
+        {goalFormOpen ? (
+          <GoalForm
+            onWorkspaceCreated={(workspace) => {
+              dispatchSystem({ type: 'SET_WORKSPACE', workspace });
+              setGoalFormOpen(false);
+            }}
+            onFallbackToSample={() => {
+              const firstId = SAMPLE_WORKSPACES[0]?.id;
+              if (firstId) {
+                dispatchSystem({ type: 'LOAD_SAMPLE', sampleId: firstId });
+                setGoalFormOpen(false);
+              }
+            }}
+          />
+        ) : null}
 
         <div className="space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm font-semibold">

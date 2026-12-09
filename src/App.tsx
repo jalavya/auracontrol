@@ -1,6 +1,8 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { AlertTriangle, Settings, SlidersHorizontal } from 'lucide-react';
 import { useKeyboardControl } from './hooks/useKeyboardControl';
+import { ApiClientError, requestStepAssist } from './lib/apiClient';
+import { AskAiDialog } from './components/AskAiDialog';
 import { SettingsModal } from './components/SettingsModal';
 import { WelcomeConsent } from './components/WelcomeConsent';
 import { WorkspaceView } from './components/WorkspaceView';
@@ -37,6 +39,9 @@ function useResolvedTheme(preference: 'light' | 'dark' | 'system'): 'light' | 'd
 function AuraControlShell(): ReactElement {
   const { state, activeStep, effectiveSteps, dispatchAction, dispatchSystem } = useWorkspace();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
   const resolvedTheme = useResolvedTheme(state.preferences.theme);
 
   useEffect(() => {
@@ -52,9 +57,70 @@ function AuraControlShell(): ReactElement {
     state.preferences.reducedMotion,
   ]);
 
+  const handleCancelAskAi = useCallback(() => {
+    aiAbortRef.current?.abort();
+    aiAbortRef.current = null;
+    setAiLoading(false);
+    setAiError(null);
+    dispatchAction({ type: 'CANCEL' }, 'system');
+  }, [dispatchAction]);
+
+  const handleConfirmAskAi = useCallback(
+    async (question?: string) => {
+      if (!state.workspace || !activeStep || !state.pendingAskAi) return;
+      aiAbortRef.current?.abort();
+      const controller = new AbortController();
+      aiAbortRef.current = controller;
+      setAiLoading(true);
+      setAiError(null);
+
+      try {
+        const reply = await requestStepAssist(
+          {
+            mode: state.pendingAskAi.mode,
+            workspaceTitle: state.workspace.title,
+            stepId: activeStep.id,
+            stepTitle: activeStep.title,
+            stepDetail: activeStep.detail,
+            language: state.workspace.language ?? 'en',
+            question,
+          },
+          { signal: controller.signal },
+        );
+        dispatchSystem({
+          type: 'SET_AI_RESPONSE',
+          reply: {
+            mode: state.pendingAskAi.mode,
+            stepId: activeStep.id,
+            title: reply.title,
+            body: reply.answer,
+            keyPoints: reply.keyPoints,
+            isDemoOffline: false,
+          },
+        });
+      } catch (err) {
+        if (err instanceof ApiClientError && err.isCancelled) {
+          return;
+        }
+        setAiError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach Gemini right now. You can use the Offline Helper instead.',
+        );
+      } finally {
+        setAiLoading(false);
+      }
+    },
+    [state.workspace, activeStep, state.pendingAskAi, dispatchSystem],
+  );
+
   const handleEscape = useCallback(() => {
     if (settingsOpen) {
       setSettingsOpen(false);
+      return;
+    }
+    if (state.pendingAskAi) {
+      handleCancelAskAi();
       return;
     }
     if (state.aiResponse) {
@@ -64,12 +130,12 @@ function AuraControlShell(): ReactElement {
     if (state.locked) {
       dispatchAction({ type: 'LOCK_TOGGLE' }, 'keyboard');
     }
-  }, [settingsOpen, state.aiResponse, state.locked, dispatchSystem, dispatchAction]);
+  }, [settingsOpen, state.pendingAskAi, state.aiResponse, state.locked, handleCancelAskAi, dispatchSystem, dispatchAction]);
 
   useKeyboardControl({
     enabled: state.hasConsented && state.workspace !== null,
     singleKeyShortcuts: state.preferences.singleKeyShortcuts,
-    isModalOpen: settingsOpen,
+    isModalOpen: settingsOpen || state.pendingAskAi !== null,
     dispatchAction,
     onEscape: handleEscape,
   });
@@ -174,10 +240,32 @@ function AuraControlShell(): ReactElement {
 
       <footer className="aura-surface border-x-0 border-b-0 mt-auto">
         <div className="mx-auto max-w-6xl px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-          <span>AuraControl — Phase 1 Offline Demo &amp; Accessible Core</span>
-          <span>Local browser storage only; no camera or network calls active.</span>
+          <span>AuraControl — Multimodal Accessible AI Workspace</span>
+          <span>Camera frames stay on-device; AI prompts go to Gemini only on submit/confirm.</span>
         </div>
       </footer>
+
+      {state.workspace && activeStep && state.pendingAskAi ? (
+        <AskAiDialog
+          isOpen
+          mode={state.pendingAskAi.mode}
+          workspaceTitle={state.workspace.title}
+          step={activeStep}
+          language={state.workspace.language ?? 'en'}
+          loading={aiLoading}
+          errorMessage={aiError}
+          confirmSignalCounter={state.confirmSignalCounter}
+          onConfirm={(question) => {
+            void handleConfirmAskAi(question);
+          }}
+          onUseOfflineFallback={() => {
+            if (!state.pendingAskAi) return;
+            setAiError(null);
+            dispatchSystem({ type: 'USE_OFFLINE_ASSIST', mode: state.pendingAskAi.mode });
+          }}
+          onCancel={handleCancelAskAi}
+        />
+      ) : null}
 
       <SettingsModal
         isOpen={settingsOpen}
