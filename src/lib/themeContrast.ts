@@ -19,7 +19,7 @@ export interface ThemeTokenSet {
 export const THEME_TOKEN_SETS: readonly ThemeTokenSet[] = [
   {
     name: 'light',
-    bgCanvas: '#f8fafc',
+    bgCanvas: '#ffffff',
     bgSurface: '#ffffff',
     bgSubtle: '#eef2f6',
     textPrimary: '#0f172a',

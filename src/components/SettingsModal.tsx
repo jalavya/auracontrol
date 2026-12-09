@@ -1,11 +1,14 @@
 import { useEffect, useRef, type ReactElement } from 'react';
 import { RotateCcw, X } from 'lucide-react';
+import type { AgentLang } from '../lib/agentSchema';
 import type { Preferences, TextSizePreference, ThemePreference } from '../lib/schemas';
 
 export interface SettingsModalProps {
   isOpen: boolean;
   preferences: Preferences;
+  language: AgentLang;
   onUpdatePreferences: (patch: Partial<Preferences>) => void;
+  onChangeLanguage: (language: AgentLang) => void;
   onResetAll: () => void;
   onClose: () => void;
 }
@@ -13,7 +16,9 @@ export interface SettingsModalProps {
 export function SettingsModal({
   isOpen,
   preferences,
+  language,
   onUpdatePreferences,
+  onChangeLanguage,
   onResetAll,
   onClose,
 }: SettingsModalProps): ReactElement | null {
@@ -36,6 +41,13 @@ export function SettingsModal({
     if (!isOpen) return;
 
     const handleKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+        return;
+      }
+
       if (event.key === 'Tab' && dialogRef.current) {
         const focusable = Array.from(
           dialogRef.current.querySelectorAll<HTMLElement>(
@@ -57,11 +69,11 @@ export function SettingsModal({
       }
     };
 
-    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
     return () => {
-      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keydown', handleKeyDown, true);
     };
-  }, [isOpen]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) {
     return null;
@@ -69,7 +81,7 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
       role="presentation"
       onClick={(event) => {
         if (event.target === event.currentTarget) {
@@ -82,7 +94,7 @@ export function SettingsModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="settings-dialog-title"
-        className="aura-surface w-full max-w-lg rounded-2xl p-6 shadow-xl space-y-6 max-h-[90vh] overflow-y-auto"
+        className="aura-surface w-full max-w-lg rounded-2xl p-6 shadow-xl space-y-5 max-h-[90vh] overflow-y-auto"
       >
         <div className="flex items-center justify-between gap-4">
           <h2 id="settings-dialog-title" className="text-xl font-bold">
@@ -99,40 +111,59 @@ export function SettingsModal({
           </button>
         </div>
 
-        <div className="space-y-5">
-          <div className="space-y-1.5">
-            <label htmlFor="setting-theme" className="block text-sm font-semibold">
-              Color Theme
-            </label>
-            <select
-              id="setting-theme"
-              value={preferences.theme}
-              onChange={(event) => {
-                onUpdatePreferences({ theme: event.target.value as ThemePreference });
-              }}
-              className="aura-surface min-h-11 w-full rounded-xl px-3 py-2 text-base"
-            >
-              <option value="system">Match system setting</option>
-              <option value="light">Light theme</option>
-              <option value="dark">Dark theme</option>
-            </select>
+        <div className="space-y-4">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1">
+              <label htmlFor="setting-theme" className="block text-sm font-semibold">
+                Color Theme
+              </label>
+              <select
+                id="setting-theme"
+                value={preferences.theme}
+                onChange={(event) => {
+                  onUpdatePreferences({ theme: event.target.value as ThemePreference });
+                }}
+                className="aura-surface min-h-11 w-full rounded-xl px-3 py-2 text-sm"
+              >
+                <option value="system">System</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
+              </select>
+            </div>
+
+            <div className="space-y-1">
+              <label htmlFor="setting-text-size" className="block text-sm font-semibold">
+                Text Size
+              </label>
+              <select
+                id="setting-text-size"
+                value={preferences.textSize}
+                onChange={(event) => {
+                  onUpdatePreferences({ textSize: event.target.value as TextSizePreference });
+                }}
+                className="aura-surface min-h-11 w-full rounded-xl px-3 py-2 text-sm"
+              >
+                <option value="standard">Standard (16px)</option>
+                <option value="large">Large (18px)</option>
+                <option value="xlarge">Extra Large (20px)</option>
+              </select>
+            </div>
           </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="setting-text-size" className="block text-sm font-semibold">
-              Text Size
+          <div className="space-y-1">
+            <label htmlFor="setting-language" className="block text-sm font-semibold">
+              AI &amp; Voice Language
             </label>
             <select
-              id="setting-text-size"
-              value={preferences.textSize}
+              id="setting-language"
+              value={language}
               onChange={(event) => {
-                onUpdatePreferences({ textSize: event.target.value as TextSizePreference });
+                onChangeLanguage(event.target.value as AgentLang);
               }}
-              className="aura-surface min-h-11 w-full rounded-xl px-3 py-2 text-base"
+              className="aura-surface min-h-11 w-full rounded-xl px-3 py-2 text-sm"
             >
-              <option value="standard">Standard (16px base)</option>
-              <option value="large">Large (18px base)</option>
-              <option value="xlarge">Extra Large (20px base)</option>
+              <option value="en">English (en-US)</option>
+              <option value="hi">Hindi (hi-IN)</option>
             </select>
           </div>
 
@@ -142,7 +173,7 @@ export function SettingsModal({
                 High-Contrast Mode
               </label>
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Maximizes foreground, border, and focus-ring contrast.
+                Makes cards 100% opaque and maximizes border/focus contrast.
               </p>
             </div>
             <input
@@ -158,11 +189,31 @@ export function SettingsModal({
 
           <div className="flex items-center justify-between gap-4 aura-subtle rounded-xl p-3.5">
             <div>
+              <label htmlFor="setting-hand-lines" className="block text-sm font-semibold">
+                Show Hand Lines
+              </label>
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Draws MediaPipe hand connectors and joint dots over the camera view.
+              </p>
+            </div>
+            <input
+              id="setting-hand-lines"
+              type="checkbox"
+              checked={preferences.showHandLines}
+              onChange={(event) => {
+                onUpdatePreferences({ showHandLines: event.target.checked });
+              }}
+              className="h-6 w-6 cursor-pointer accent-blue-700"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 aura-subtle rounded-xl p-3.5">
+            <div>
               <label htmlFor="setting-reduced-motion" className="block text-sm font-semibold">
                 Reduce Motion
               </label>
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Disables animations and transitions across the workspace.
+                Removes glows, animations, and transitions across cards and HUD.
               </p>
             </div>
             <input
@@ -182,8 +233,7 @@ export function SettingsModal({
                 Single-Key Shortcuts (1–5, P, R, L)
               </label>
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Turn off single-character keys to prevent accidental triggers (WCAG 2.1.4). Arrow
-                keys and Escape remain active.
+                Switch off single-character keys (WCAG 2.1.4). Arrow keys and Escape remain active.
               </p>
             </div>
             <input
@@ -198,7 +248,10 @@ export function SettingsModal({
           </div>
         </div>
 
-        <div className="border-t pt-4 flex flex-wrap items-center justify-between gap-3" style={{ borderColor: 'var(--border-color)' }}>
+        <div
+          className="border-t pt-4 flex flex-wrap items-center justify-between gap-3"
+          style={{ borderColor: 'var(--border-color)' }}
+        >
           <button
             type="button"
             onClick={() => {

@@ -1,11 +1,12 @@
 import type {
-  Connection,
   DrawingUtils,
   GestureRecognizer,
   GestureRecognizerResult,
   NormalizedLandmark,
 } from '@mediapipe/tasks-vision';
 import type { GestureFrame } from './gestureEngine';
+
+export type HandConnections = typeof GestureRecognizer.HAND_CONNECTIONS;
 
 export const MEDIAPIPE_WASM_BASE_PATH = '/wasm';
 export const GESTURE_MODEL_URL =
@@ -19,7 +20,7 @@ export interface VisionDetectionResult {
 export interface VisionRecognizerHandle {
   recognizeVideoFrame(video: HTMLVideoElement, timestampMs: number): VisionDetectionResult;
   createDrawingUtils(ctx: CanvasRenderingContext2D): DrawingUtils;
-  handConnections: Connection[];
+  handConnections: HandConnections;
   delegate: 'GPU' | 'CPU';
   close(): void;
 }

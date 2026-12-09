@@ -2,8 +2,9 @@
 
 :root {
   color-scheme: light;
-  --bg-canvas: #f8fafc;
+  --bg-canvas: #0f172a;
   --bg-surface: #ffffff;
+  --bg-card-glass: rgba(255, 255, 255, 0.94);
   --bg-subtle: #eef2f6;
   --text-primary: #0f172a;
   --text-secondary: #334155;
@@ -25,6 +26,7 @@
   color-scheme: dark;
   --bg-canvas: #0b1120;
   --bg-surface: #111827;
+  --bg-card-glass: rgba(17, 24, 39, 0.94);
   --bg-subtle: #1e293b;
   --text-primary: #f8fafc;
   --text-secondary: #cbd5e1;
@@ -44,6 +46,7 @@
 [data-contrast='high'] {
   --bg-canvas: #ffffff;
   --bg-surface: #ffffff;
+  --bg-card-glass: #ffffff;
   --bg-subtle: #f1f5f9;
   --text-primary: #000000;
   --text-secondary: #111827;
@@ -63,6 +66,7 @@
 [data-theme='dark'][data-contrast='high'] {
   --bg-canvas: #000000;
   --bg-surface: #000000;
+  --bg-card-glass: #000000;
   --bg-subtle: #111111;
   --text-primary: #ffffff;
   --text-secondary: #f8fafc;
@@ -93,7 +97,7 @@ html {
 
 body {
   margin: 0;
-  background-color: var(--bg-canvas);
+  background-color: #090d16;
   color: var(--text-primary);
   font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   line-height: 1.5;
@@ -103,6 +107,18 @@ body {
   background-color: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
+}
+
+.aura-card-glass {
+  background-color: var(--bg-card-glass);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  backdrop-filter: blur(12px);
+}
+
+[data-contrast='high'] .aura-card-glass,
+[data-reduced-motion='true'] .aura-card-glass {
+  backdrop-filter: none;
 }
 
 .aura-subtle {
@@ -131,6 +147,10 @@ body {
   background-color: var(--bg-subtle);
 }
 
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
 button:focus-visible,
 a:focus-visible,
 input:focus-visible,
@@ -149,6 +169,7 @@ select:focus-visible,
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+    box-shadow: none !important;
   }
 }
 
@@ -159,4 +180,5 @@ select:focus-visible,
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
+  box-shadow: none !important;
 }

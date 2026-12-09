@@ -557,9 +557,8 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
     case 'RECORD_TURN': {
       const text = action.turn.text.trim().slice(0, MAX_RECENT_TURN_LENGTH);
       if (!text) return state;
-      const nextTurns = [...state.recentTurns, { role: action.turn.role, text }].slice(
-        -MAX_RECENT_TURNS,
-      );
+      const entry: AgentTurn = { role: action.turn.role, text };
+      const nextTurns: AgentTurn[] = [...state.recentTurns, entry].slice(-MAX_RECENT_TURNS);
       return {
         ...state,
         recentTurns: nextTurns,
@@ -1108,14 +1107,17 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
       };
     }
 
-    case 'SUBMIT_MESSAGE':
+    case 'SUBMIT_MESSAGE': {
+      const entry: AgentTurn = {
+        role: 'user',
+        text: action.message.trim().slice(0, MAX_RECENT_TURN_LENGTH),
+      };
+      const nextTurns: AgentTurn[] = [...state.recentTurns, entry].slice(-MAX_RECENT_TURNS);
       return {
         ...state,
-        recentTurns: [
-          ...state.recentTurns,
-          { role: 'user', text: action.message.trim().slice(0, MAX_RECENT_TURN_LENGTH) },
-        ].slice(-MAX_RECENT_TURNS),
+        recentTurns: nextTurns,
       };
+    }
   }
 }
 

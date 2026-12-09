@@ -22,8 +22,9 @@ const PHRASE_RULES: readonly PhraseRule[] = [
   { tokens: ['back'], action: { type: 'PREV' } },
   { tokens: ['done'], action: { type: 'DONE' } },
   { tokens: ['undo'], action: { type: 'UNDO' } },
-  { tokens: ['explain'], action: { type: 'ASK_AI', mode: 'explain' } },
-  { tokens: ['summarize'], action: { type: 'ASK_AI', mode: 'summarize' } },
+  { tokens: ['read'], action: { type: 'READ' } },
+  { tokens: ['lock'], action: { type: 'LOCK_TOGGLE' } },
+  { tokens: ['unlock'], action: { type: 'LOCK_TOGGLE' } },
   { tokens: ['yes'], action: { type: 'CONFIRM' } },
   { tokens: ['no'], action: { type: 'CANCEL' } },
 
@@ -34,8 +35,6 @@ const PHRASE_RULES: readonly PhraseRule[] = [
   { tokens: ['पिछला'], action: { type: 'PREV' } },
   { tokens: ['wapas'], action: { type: 'UNDO' } },
   { tokens: ['वापस'], action: { type: 'UNDO' } },
-  { tokens: ['samjhao'], action: { type: 'ASK_AI', mode: 'explain' } },
-  { tokens: ['समझाओ'], action: { type: 'ASK_AI', mode: 'explain' } },
   { tokens: ['haan'], action: { type: 'CONFIRM' } },
   { tokens: ['हाँ'], action: { type: 'CONFIRM' } },
   { tokens: ['हां'], action: { type: 'CONFIRM' } },
@@ -53,7 +52,11 @@ export function normalizeSpeechTranscript(transcript: string): string {
     .trim();
 }
 
-function tokensMatchAt(haystack: readonly string[], startIndex: number, needle: readonly string[]): boolean {
+function tokensMatchAt(
+  haystack: readonly string[],
+  startIndex: number,
+  needle: readonly string[],
+): boolean {
   for (let i = 0; i < needle.length; i += 1) {
     if (haystack[startIndex + i] !== needle[i]) {
       return false;
@@ -65,7 +68,7 @@ function tokensMatchAt(haystack: readonly string[], startIndex: number, needle: 
 /**
  * Normalised whole-word voice command parser.
  * Supports English and Hindi (Roman + Devanagari) and never throws.
- * Intentionally has no spoken "start listening" command; "stop listening" turns the mic off.
+ * Unmatched transcripts are routed to the AI agent after a short cancelable countdown.
  */
 export function parseVoiceCommand(transcript: unknown): Action | null {
   try {

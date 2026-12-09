@@ -58,6 +58,7 @@ export interface UseSpeechOptions {
   language: SpeechLanguage;
   dispatchAction: ActionDispatcher;
   onListeningChange: (listening: boolean, announcement?: string) => void;
+  onAgentTranscript: (transcript: string) => void;
 }
 
 export interface UseSpeechResult {
@@ -73,6 +74,7 @@ export function useSpeech({
   language,
   dispatchAction,
   onListeningChange,
+  onAgentTranscript,
 }: UseSpeechOptions): UseSpeechResult {
   const isSupported = getSpeechRecognitionConstructor() !== null;
   const [status, setStatus] = useState<SpeechStatus>(isSupported ? 'idle' : 'unsupported');
@@ -80,13 +82,15 @@ export function useSpeech({
   const [errorMessage, setErrorMessage] = useState<string | null>(
     isSupported
       ? null
-      : 'Speech recognition is not supported in this browser. Keyboard, touch, and gesture controls remain available.',
+      : 'Speech recognition is not supported in this browser. Type in the dock, or use keyboard, touch, or gestures.',
   );
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const manualStopRef = useRef(false);
   const isListeningRef = useRef(isListening);
+  const onAgentTranscriptRef = useRef(onAgentTranscript);
   isListeningRef.current = isListening;
+  onAgentTranscriptRef.current = onAgentTranscript;
 
   const stopRecognition = useCallback(() => {
     manualStopRef.current = true;
@@ -117,7 +121,7 @@ export function useSpeech({
     if (!Ctor) {
       setStatus('unsupported');
       const msg =
-        'Speech recognition is not supported in this browser. Use keyboard, touch, or hand gestures.';
+        'Speech recognition is not supported in this browser. Use the dock input, keyboard, touch, or gestures.';
       setErrorMessage(msg);
       onListeningChange(false, msg);
       return;
@@ -153,10 +157,13 @@ export function useSpeech({
         setTranscript(latestText.trim());
       }
 
-      if (isFinal && latestText) {
-        const action = parseVoiceCommand(latestText);
+      if (isFinal && latestText.trim()) {
+        const trimmed = latestText.trim();
+        const action = parseVoiceCommand(trimmed);
         if (action) {
           dispatchAction(action, 'voice');
+        } else {
+          onAgentTranscriptRef.current(trimmed);
         }
       }
     };
@@ -177,7 +184,7 @@ export function useSpeech({
       }
 
       setStatus('error');
-      const msg = `Speech recognition error (${event.error}). You can retry or use keyboard/touch.`;
+      const msg = `Speech recognition error (${event.error}). You can retry or type in the dock.`;
       setErrorMessage(msg);
       onListeningChange(false, msg);
     };
@@ -199,7 +206,7 @@ export function useSpeech({
       recognition.start();
     } catch {
       setStatus('error');
-      const msg = 'Unable to start speech recognition. Please try again or use keyboard/touch.';
+      const msg = 'Unable to start speech recognition. Please try again or type in the dock.';
       setErrorMessage(msg);
       onListeningChange(false, msg);
     }
