@@ -20,6 +20,7 @@ export interface GestureContext {
   locked: boolean;
   hidden: boolean;
   isConfirmationOpen: boolean;
+  suppressed?: boolean;
 }
 
 export interface GestureEngineConfig {
@@ -105,8 +106,8 @@ export class GestureEngine {
   processFrame(frame: GestureFrame, context: GestureContext): GestureTickResult {
     const now = this.clock();
 
-    // Ignore all frames when locked or hidden; gesture lock is released only by keyboard/touch/voice.
-    if (context.locked || context.hidden) {
+    // Ignore all frames when locked, hidden, or suppressed (e.g. during pinch-drag).
+    if (context.locked || context.hidden || context.suppressed) {
       this.candidateGesture = null;
       this.consecutiveFrames = 0;
       this.holdStartMs = 0;

@@ -1,25 +1,47 @@
-import type { GestureRecognizer, GestureRecognizerResult } from '@mediapipe/tasks-vision';
+import type {
+  Connection,
+  DrawingUtils,
+  GestureRecognizer,
+  GestureRecognizerResult,
+  NormalizedLandmark,
+} from '@mediapipe/tasks-vision';
 import type { GestureFrame } from './gestureEngine';
 
 export const MEDIAPIPE_WASM_BASE_PATH = '/wasm';
 export const GESTURE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 
+export interface VisionDetectionResult {
+  frame: GestureFrame;
+  landmarks: NormalizedLandmark[] | null;
+}
+
 export interface VisionRecognizerHandle {
-  recognizeVideoFrame(video: HTMLVideoElement, timestampMs: number): GestureFrame;
+  recognizeVideoFrame(video: HTMLVideoElement, timestampMs: number): VisionDetectionResult;
+  createDrawingUtils(ctx: CanvasRenderingContext2D): DrawingUtils;
+  handConnections: Connection[];
   delegate: 'GPU' | 'CPU';
   close(): void;
 }
 
-export function extractTopGesture(result: GestureRecognizerResult): GestureFrame {
+export function extractTopGesture(result: GestureRecognizerResult): VisionDetectionResult {
   const firstHand = result.gestures[0];
   const top = firstHand?.[0];
+  const landmarks = result.landmarks[0] ?? null;
+
   if (!top) {
-    return { gesture: null, confidence: 0 };
+    return {
+      frame: { gesture: null, confidence: 0 },
+      landmarks,
+    };
   }
+
   return {
-    gesture: top.categoryName || null,
-    confidence: typeof top.score === 'number' ? top.score : 0,
+    frame: {
+      gesture: top.categoryName || null,
+      confidence: typeof top.score === 'number' ? top.score : 0,
+    },
+    landmarks,
   };
 }
 
@@ -59,7 +81,11 @@ export async function createVisionRecognizer(): Promise<VisionRecognizerHandle> 
 
   return {
     delegate,
-    recognizeVideoFrame(video: HTMLVideoElement, timestampMs: number): GestureFrame {
+    handConnections: visionModule.GestureRecognizer.HAND_CONNECTIONS,
+    createDrawingUtils(ctx: CanvasRenderingContext2D): DrawingUtils {
+      return new visionModule.DrawingUtils(ctx);
+    },
+    recognizeVideoFrame(video: HTMLVideoElement, timestampMs: number): VisionDetectionResult {
       const result = recognizer.recognizeForVideo(video, timestampMs);
       return extractTopGesture(result);
     },
