@@ -17,13 +17,16 @@ export const MAX_STEP_DETAIL_LENGTH = 600;
 export const MIN_CARD_TIMER_SECONDS = 1;
 export const MAX_CARD_TIMER_SECONDS = 86400;
 
+const MAX_SAFE_ID_LENGTH = 64;
+const MAX_DURATION_MINUTES = 1440;
+
 export const AgentLangSchema = z.enum(['en', 'hi']);
 
 export const SafeIdSchema = z
   .string()
   .trim()
   .min(1)
-  .max(64)
+  .max(MAX_SAFE_ID_LENGTH)
   .regex(/^[a-zA-Z0-9_-]+$/, 'ID must use letters, numbers, hyphens, or underscores.');
 
 const AgentCardTypeSchema = z.enum(['steps', 'checklist', 'note', 'timer']);
@@ -66,7 +69,7 @@ const AgentStepInputSchema = z
   .object({
     title: z.string().trim().min(2).max(MAX_CARD_TITLE_LENGTH),
     detail: z.string().trim().min(2).max(MAX_STEP_DETAIL_LENGTH),
-    durationMin: z.number().int().min(1).max(1440).optional(),
+    durationMin: z.number().int().min(1).max(MAX_DURATION_MINUTES).optional(),
   })
   .strict();
 

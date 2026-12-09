@@ -1,3 +1,9 @@
+/**
+ * Pure finite-state machine for discrete hand gestures.
+ * Why: MediaPipe outputs per-frame labels that jitter at boundaries and repeat while held;
+ * requiring consecutive confident frames, a sustained hold window, cooldown, and a neutral
+ * frame between triggers prevents accidental double-firing in hands-busy environments.
+ */
 import type { Action } from './actions';
 
 export type GestureEngineState = 'IDLE' | 'CANDIDATE' | 'HOLDING' | 'FIRED' | 'COOLDOWN';
@@ -96,11 +102,63 @@ export class GestureEngine {
 
   reset(): void {
     this.state = 'IDLE';
+    this.resetCandidateCounters();
+    this.cooldownStartMs = 0;
+    this.requiresNeutral = false;
+  }
+
+  private resetCandidateCounters(): void {
     this.candidateGesture = null;
     this.consecutiveFrames = 0;
     this.holdStartMs = 0;
-    this.cooldownStartMs = 0;
-    this.requiresNeutral = false;
+  }
+
+  private makeResult(
+    activeGesture: string | null,
+    holdProgress: number,
+    triggeredAction: Action | null,
+  ): GestureTickResult {
+    return {
+      state: this.state,
+      activeGesture,
+      holdProgress,
+      triggeredAction,
+      requiresNeutral: this.requiresNeutral,
+    };
+  }
+
+  private handleInactiveContext(): GestureTickResult {
+    this.resetCandidateCounters();
+    if (this.state === 'CANDIDATE' || this.state === 'HOLDING' || this.state === 'FIRED') {
+      this.state = 'IDLE';
+    }
+    return this.makeResult(null, 0, null);
+  }
+
+  private advanceCooldown(now: number, isNeutral: boolean): boolean {
+    if (isNeutral) {
+      this.requiresNeutral = false;
+    }
+    const cooldownElapsed = now - this.cooldownStartMs >= this.cooldownMs;
+    if (cooldownElapsed && !this.requiresNeutral) {
+      this.state = 'IDLE';
+      this.resetCandidateCounters();
+      return false;
+    }
+    return true;
+  }
+
+  private advanceHold(now: number, gesture: string, mappedAction: Action): GestureTickResult {
+    const elapsed = Math.max(0, now - this.holdStartMs);
+    if (elapsed >= this.holdMs) {
+      this.state = 'FIRED';
+      this.cooldownStartMs = now;
+      this.requiresNeutral = true;
+      this.resetCandidateCounters();
+      return this.makeResult(gesture, 1, mappedAction);
+    }
+    const holdProgress = Math.min(1, elapsed / this.holdMs);
+    return this.makeResult(gesture, holdProgress, null);
   }
 
   processFrame(frame: GestureFrame, context: GestureContext): GestureTickResult {
@@ -108,19 +166,7 @@ export class GestureEngine {
 
     // Ignore all frames when locked, hidden, or suppressed (e.g. during pinch-drag).
     if (context.locked || context.hidden || context.suppressed) {
-      this.candidateGesture = null;
-      this.consecutiveFrames = 0;
-      this.holdStartMs = 0;
-      if (this.state === 'CANDIDATE' || this.state === 'HOLDING' || this.state === 'FIRED') {
-        this.state = 'IDLE';
-      }
-      return {
-        state: this.state,
-        activeGesture: null,
-        holdProgress: 0,
-        triggeredAction: null,
-        requiresNeutral: this.requiresNeutral,
-      };
+      return this.handleInactiveContext();
     }
 
     const mappedAction =
@@ -133,110 +179,41 @@ export class GestureEngine {
       this.state = 'COOLDOWN';
     }
 
-    if (this.state === 'COOLDOWN') {
-      if (isNeutral) {
-        this.requiresNeutral = false;
-      }
-      const cooldownElapsed = now - this.cooldownStartMs >= this.cooldownMs;
-      if (cooldownElapsed && !this.requiresNeutral) {
-        this.state = 'IDLE';
-        this.candidateGesture = null;
-        this.consecutiveFrames = 0;
-      } else {
-        return {
-          state: 'COOLDOWN',
-          activeGesture: null,
-          holdProgress: 0,
-          triggeredAction: null,
-          requiresNeutral: this.requiresNeutral,
-        };
-      }
+    if (this.state === 'COOLDOWN' && this.advanceCooldown(now, isNeutral)) {
+      return this.makeResult(null, 0, null);
     }
 
     if (isNeutral || !frame.gesture) {
       this.requiresNeutral = false;
       this.state = 'IDLE';
-      this.candidateGesture = null;
-      this.consecutiveFrames = 0;
-      this.holdStartMs = 0;
-      return {
-        state: 'IDLE',
-        activeGesture: null,
-        holdProgress: 0,
-        triggeredAction: null,
-        requiresNeutral: false,
-      };
+      this.resetCandidateCounters();
+      return this.makeResult(null, 0, null);
     }
 
     if (this.requiresNeutral) {
-      return {
-        state: 'IDLE',
-        activeGesture: null,
-        holdProgress: 0,
-        triggeredAction: null,
-        requiresNeutral: true,
-      };
+      this.state = 'IDLE';
+      return this.makeResult(null, 0, null);
     }
 
     if (this.candidateGesture !== frame.gesture) {
       this.candidateGesture = frame.gesture;
       this.consecutiveFrames = 1;
-      this.holdStartMs = 0;
-      this.state = this.consecutiveFrames >= this.minConsecutiveFrames ? 'HOLDING' : 'CANDIDATE';
-      if (this.state === 'HOLDING') {
-        this.holdStartMs = now;
-      }
-      return {
-        state: this.state,
-        activeGesture: frame.gesture,
-        holdProgress: 0,
-        triggeredAction: null,
-        requiresNeutral: false,
-      };
+      const reachedHold = this.consecutiveFrames >= this.minConsecutiveFrames;
+      this.state = reachedHold ? 'HOLDING' : 'CANDIDATE';
+      this.holdStartMs = reachedHold ? now : 0;
+      return this.makeResult(frame.gesture, 0, null);
     }
 
     if (this.state === 'IDLE' || this.state === 'CANDIDATE') {
       this.consecutiveFrames += 1;
-      if (this.consecutiveFrames >= this.minConsecutiveFrames) {
-        this.state = 'HOLDING';
+      const reachedHold = this.consecutiveFrames >= this.minConsecutiveFrames;
+      this.state = reachedHold ? 'HOLDING' : 'CANDIDATE';
+      if (reachedHold) {
         this.holdStartMs = now;
-      } else {
-        this.state = 'CANDIDATE';
       }
-      return {
-        state: this.state,
-        activeGesture: frame.gesture,
-        holdProgress: 0,
-        triggeredAction: null,
-        requiresNeutral: false,
-      };
+      return this.makeResult(frame.gesture, 0, null);
     }
 
-    // State is HOLDING
-    const elapsed = Math.max(0, now - this.holdStartMs);
-    const holdProgress = Math.min(1, elapsed / this.holdMs);
-
-    if (elapsed >= this.holdMs) {
-      this.state = 'FIRED';
-      this.cooldownStartMs = now;
-      this.requiresNeutral = true;
-      this.candidateGesture = null;
-      this.consecutiveFrames = 0;
-      return {
-        state: 'FIRED',
-        activeGesture: frame.gesture,
-        holdProgress: 1,
-        triggeredAction: mappedAction,
-        requiresNeutral: true,
-      };
-    }
-
-    return {
-      state: 'HOLDING',
-      activeGesture: frame.gesture,
-      holdProgress,
-      triggeredAction: null,
-      requiresNeutral: false,
-    };
+    return this.advanceHold(now, frame.gesture, mappedAction);
   }
 }

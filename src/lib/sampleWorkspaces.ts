@@ -145,26 +145,37 @@ export const DEMO_SCENARIOS: readonly DemoScenario[] = [
   },
 ];
 
+const FALLBACK_SAY_PREVIEW_MAX_CHARS = 80;
+const FALLBACK_BODY_PREVIEW_MAX_CHARS = 220;
+
+const SCENARIO_KEYWORDS: ReadonlyArray<{
+  id: DemoScenarioId;
+  keywords: readonly string[];
+}> = [
+  { id: 'study', keywords: ['study', 'recall', 'exam', 'read'] },
+  { id: 'repair', keywords: ['fix', 'repair', 'faucet', 'leak'] },
+  { id: 'cooking', keywords: ['cook', 'pasta', 'recipe', 'tea'] },
+];
+
 export function matchDemoResponse(message: string): AgentResponse {
   const lower = message.toLowerCase();
-  const [cooking, study, repair] = DEMO_SCENARIOS;
-  if (study && (lower.includes('study') || lower.includes('recall') || lower.includes('exam') || lower.includes('read'))) {
-    return study.response;
-  }
-  if (repair && (lower.includes('fix') || lower.includes('repair') || lower.includes('faucet') || lower.includes('leak'))) {
-    return repair.response;
-  }
-  if (cooking && (lower.includes('cook') || lower.includes('pasta') || lower.includes('recipe') || lower.includes('tea'))) {
-    return cooking.response;
+  const matchedRule = SCENARIO_KEYWORDS.find((rule) =>
+    rule.keywords.some((keyword) => lower.includes(keyword)),
+  );
+  if (matchedRule) {
+    const scenario = DEMO_SCENARIOS.find((item) => item.id === matchedRule.id);
+    if (scenario) {
+      return scenario.response;
+    }
   }
 
   return AgentResponseSchema.parse({
-    say: `Demo Mode: Here is a structured note and starter checklist for "${message.slice(0, 80)}". Connect GEMINI_API_KEY on the server for live AI plans.`,
+    say: `Demo Mode: Here is a structured note and starter checklist for "${message.slice(0, FALLBACK_SAY_PREVIEW_MAX_CHARS)}". Connect GEMINI_API_KEY on the server for live AI plans.`,
     actions: [
       {
         op: 'create_note',
         title: 'Demo Mode Reply',
-        body: `Offline Demo Mode received: "${message.slice(0, 220)}". Pick Cooking, Study, or Repair Demo, or configure GEMINI_API_KEY in Vercel for live responses.`,
+        body: `Offline Demo Mode received: "${message.slice(0, FALLBACK_BODY_PREVIEW_MAX_CHARS)}". Pick Cooking, Study, or Repair Demo, or configure GEMINI_API_KEY in Vercel for live responses.`,
       },
       {
         op: 'create_checklist',

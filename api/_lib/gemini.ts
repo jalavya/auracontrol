@@ -8,6 +8,8 @@ import {
 import { AGENT_SYSTEM_INSTRUCTION, buildAgentUserPrompt } from './prompts';
 
 const DEFAULT_GEMINI_TIMEOUT_MS = 18_000;
+const AGENT_TEMPERATURE = 0.3;
+const FENCE_MIN_LINE_COUNT = 3;
 
 export interface GeminiClient {
   generateJson(params: {
@@ -88,7 +90,7 @@ export function createSdkGeminiClient(apiKey: string): GeminiClient {
           systemInstruction,
           responseMimeType: 'application/json',
           responseSchema,
-          temperature: 0.3,
+          temperature: AGENT_TEMPERATURE,
           abortSignal: signal,
         },
       });
@@ -101,7 +103,7 @@ function stripOptionalCodeFence(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.startsWith('```')) {
     const lines = trimmed.split('\n');
-    if (lines.length >= 3 && lines[lines.length - 1]?.trim().startsWith('```')) {
+    if (lines.length >= FENCE_MIN_LINE_COUNT && lines[lines.length - 1]?.trim().startsWith('```')) {
       return lines.slice(1, -1).join('\n').trim();
     }
   }
@@ -139,12 +141,38 @@ class GeminiOutputError extends Error {
   }
 }
 
+function buildRepairPrompt(validationError: string, originalPrompt: string): string {
+  return [
+    'Your previous JSON output failed strict validation.',
+    `Validation error: ${validationError}`,
+    'Repair the response so it strictly satisfies the schema and constraints. Include only fields valid for each op. Return JSON only.',
+    `Original request:\n${originalPrompt}`,
+  ].join('\n\n');
+}
+
 export function createGeminiService(options: {
   client: GeminiClient;
   model: string;
   timeoutMs?: number;
 }): GeminiService {
   const timeoutMs = options.timeoutMs ?? DEFAULT_GEMINI_TIMEOUT_MS;
+
+  async function requestValidated<T>(
+    systemInstruction: string,
+    prompt: string,
+    responseSchema: Schema,
+    outputSchema: z.ZodType<T>,
+    signal: AbortSignal,
+  ): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+    const rawText = await options.client.generateJson({
+      model: options.model,
+      systemInstruction,
+      prompt,
+      responseSchema,
+      signal,
+    });
+    return parseAndValidate(rawText, outputSchema);
+  }
 
   async function runWithRepair<T>(params: {
     systemInstruction: string;
@@ -158,37 +186,26 @@ export function createGeminiService(options: {
     }, timeoutMs);
 
     try {
-      const firstRaw = await options.client.generateJson({
-        model: options.model,
-        systemInstruction: params.systemInstruction,
-        prompt: params.prompt,
-        responseSchema: params.responseSchema,
-        signal: controller.signal,
-      });
-
-      const firstAttempt = parseAndValidate(firstRaw, params.outputSchema);
-      if (firstAttempt.ok) {
-        return firstAttempt.data;
+      const first = await requestValidated(
+        params.systemInstruction,
+        params.prompt,
+        params.responseSchema,
+        params.outputSchema,
+        controller.signal,
+      );
+      if (first.ok) {
+        return first.data;
       }
 
-      const repairPrompt = [
-        'Your previous JSON output failed strict validation.',
-        `Validation error: ${firstAttempt.error}`,
-        'Repair the response so it strictly satisfies the schema and constraints. Include only fields valid for each op. Return JSON only.',
-        `Original request:\n${params.prompt}`,
-      ].join('\n\n');
-
-      const repairRaw = await options.client.generateJson({
-        model: options.model,
-        systemInstruction: params.systemInstruction,
-        prompt: repairPrompt,
-        responseSchema: params.responseSchema,
-        signal: controller.signal,
-      });
-
-      const secondAttempt = parseAndValidate(repairRaw, params.outputSchema);
-      if (secondAttempt.ok) {
-        return secondAttempt.data;
+      const second = await requestValidated(
+        params.systemInstruction,
+        buildRepairPrompt(first.error, params.prompt),
+        params.responseSchema,
+        params.outputSchema,
+        controller.signal,
+      );
+      if (second.ok) {
+        return second.data;
       }
 
       throw new GeminiOutputError('Model output failed validation after repair.');

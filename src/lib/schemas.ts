@@ -16,12 +16,15 @@ import {
 export const MAX_OPEN_CARDS = 8;
 export const MAX_UNDO_STACK_SIZE = 50;
 export const PERSISTED_STATE_VERSION = 2;
+const MAX_CARD_Z_INDEX = 10_000;
+const MAX_CARD_STEPS = 12;
+const MAX_STEP_DURATION_MINUTES = 1440;
 
 const CardLayoutSchema = z
   .object({
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
-    z: z.number().int().min(1).max(10000),
+    z: z.number().int().min(1).max(MAX_CARD_Z_INDEX),
     collapsed: z.boolean(),
     pinned: z.boolean(),
   })
@@ -32,7 +35,7 @@ const CardStepItemSchema = z
     id: SafeIdSchema,
     title: z.string().trim().min(1).max(MAX_CARD_TITLE_LENGTH),
     detail: z.string().trim().min(1).max(MAX_STEP_DETAIL_LENGTH),
-    durationMin: z.number().int().min(1).max(1440).optional(),
+    durationMin: z.number().int().min(1).max(MAX_STEP_DURATION_MINUTES).optional(),
     done: z.boolean(),
   })
   .strict();
@@ -54,8 +57,8 @@ const StepsCardSchema = z
     layout: CardLayoutSchema,
     content: z
       .object({
-        steps: z.array(CardStepItemSchema).min(1).max(12),
-        activeStepIndex: z.number().int().min(0).max(11),
+        steps: z.array(CardStepItemSchema).min(1).max(MAX_CARD_STEPS),
+        activeStepIndex: z.number().int().min(0).max(MAX_CARD_STEPS - 1),
       })
       .strict(),
   })

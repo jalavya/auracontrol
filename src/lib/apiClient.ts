@@ -8,6 +8,8 @@ import {
 } from './agentSchema';
 
 const DEFAULT_CLIENT_TIMEOUT_MS = 22_000;
+const HTTP_STATUS_RATE_LIMITED = 429;
+const HTTP_STATUS_BAD_GATEWAY = 502;
 
 export class ApiClientError extends Error {
   readonly status: number;
@@ -64,6 +66,32 @@ function combineSignals(
   };
 }
 
+async function readJsonResponse(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    throw new ApiClientError(
+      response.ok
+        ? 'Server returned unreadable data. Demo Mode remains available.'
+        : `Request failed with status ${String(response.status)}.`,
+      { status: response.status },
+    );
+  }
+}
+
+function mapHttpErrorMessage(status: number, rawJson: unknown): string {
+  if (status === HTTP_STATUS_RATE_LIMITED) {
+    return 'Rate limit reached. Please wait a moment or use Demo Mode.';
+  }
+  if (status === HTTP_STATUS_BAD_GATEWAY) {
+    return 'AI service is unavailable or not configured. Switched to Demo Mode fallback.';
+  }
+  const serverErr = ServerErrorSchema.safeParse(rawJson);
+  return serverErr.success
+    ? serverErr.data.error
+    : `Request failed with status ${String(status)}.`;
+}
+
 async function requestJson<T>(
   url: string,
   init: RequestInit,
@@ -74,34 +102,13 @@ async function requestJson<T>(
   const { signal, cleanup, wasTimeout } = combineSignals(options.signal, timeoutMs);
 
   try {
-    const response = await fetch(url, {
-      ...init,
-      signal,
-    });
-
-    let rawJson: unknown;
-    try {
-      rawJson = await response.json();
-    } catch {
-      throw new ApiClientError(
-        response.ok
-          ? 'Server returned unreadable data. Demo Mode remains available.'
-          : `Request failed with status ${String(response.status)}.`,
-        { status: response.status },
-      );
-    }
+    const response = await fetch(url, { ...init, signal });
+    const rawJson = await readJsonResponse(response);
 
     if (!response.ok) {
-      const serverErr = ServerErrorSchema.safeParse(rawJson);
-      const message =
-        response.status === 429
-          ? 'Rate limit reached. Please wait a moment or use Demo Mode.'
-          : response.status === 502
-            ? 'AI service is unavailable or not configured. Switched to Demo Mode fallback.'
-            : serverErr.success
-              ? serverErr.data.error
-              : `Request failed with status ${String(response.status)}.`;
-      throw new ApiClientError(message, { status: response.status });
+      throw new ApiClientError(mapHttpErrorMessage(response.status, rawJson), {
+        status: response.status,
+      });
     }
 
     const parsed = schema.safeParse(rawJson);

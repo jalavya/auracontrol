@@ -87,20 +87,34 @@ export const THEME_TOKEN_SETS: readonly ThemeTokenSet[] = [
   },
 ];
 
+const SRGB_CHANNEL_MAX = 255;
+const SRGB_LINEAR_THRESHOLD = 0.03928;
+const SRGB_LOW_SCALE = 12.92;
+const SRGB_GAMMA_OFFSET = 0.055;
+const SRGB_GAMMA_SCALE = 1.055;
+const SRGB_GAMMA_EXPONENT = 2.4;
+const LUMINANCE_WEIGHT_R = 0.2126;
+const LUMINANCE_WEIGHT_G = 0.7152;
+const LUMINANCE_WEIGHT_B = 0.0722;
+const CONTRAST_LUMINANCE_OFFSET = 0.05;
+const HEX_RADIX = 16;
+
 function linearizeChannel(channelByte: number): number {
-  const srgb = channelByte / 255;
-  return srgb <= 0.03928 ? srgb / 12.92 : Math.pow((srgb + 0.055) / 1.055, 2.4);
+  const srgb = channelByte / SRGB_CHANNEL_MAX;
+  return srgb <= SRGB_LINEAR_THRESHOLD
+    ? srgb / SRGB_LOW_SCALE
+    : Math.pow((srgb + SRGB_GAMMA_OFFSET) / SRGB_GAMMA_SCALE, SRGB_GAMMA_EXPONENT);
 }
 
 function relativeLuminance(hex: string): number {
   const normalized = hex.replace('#', '');
-  const r = Number.parseInt(normalized.slice(0, 2), 16);
-  const g = Number.parseInt(normalized.slice(2, 4), 16);
-  const b = Number.parseInt(normalized.slice(4, 6), 16);
+  const r = Number.parseInt(normalized.slice(0, 2), HEX_RADIX);
+  const g = Number.parseInt(normalized.slice(2, 4), HEX_RADIX);
+  const b = Number.parseInt(normalized.slice(4, 6), HEX_RADIX);
   return (
-    0.2126 * linearizeChannel(r) +
-    0.7152 * linearizeChannel(g) +
-    0.0722 * linearizeChannel(b)
+    LUMINANCE_WEIGHT_R * linearizeChannel(r) +
+    LUMINANCE_WEIGHT_G * linearizeChannel(g) +
+    LUMINANCE_WEIGHT_B * linearizeChannel(b)
   );
 }
 
@@ -109,5 +123,5 @@ export function computeContrastRatio(foregroundHex: string, backgroundHex: strin
   const l2 = relativeLuminance(backgroundHex);
   const lighter = Math.max(l1, l2);
   const darker = Math.min(l1, l2);
-  return (lighter + 0.05) / (darker + 0.05);
+  return (lighter + CONTRAST_LUMINANCE_OFFSET) / (darker + CONTRAST_LUMINANCE_OFFSET);
 }

@@ -1,3 +1,9 @@
+/**
+ * Pure geometry helpers mapping MediaPipe normalized hand landmarks into cover-cropped
+ * viewport coordinates and computing distance-invariant pinch state with hysteresis.
+ * Why: Using the same cover-crop projection for drawing and hit-testing keeps the
+ * pinch cursor aligned with video landmarks across aspect ratios and selfie mirroring.
+ */
 export interface NormalizedPoint {
   x: number;
   y: number;
@@ -8,6 +14,18 @@ export interface ViewportPoint {
   x: number;
   y: number;
 }
+
+const WRIST_LANDMARK_INDEX = 0;
+const THUMB_TIP_LANDMARK_INDEX = 4;
+const INDEX_TIP_LANDMARK_INDEX = 8;
+const MIDDLE_MCP_LANDMARK_INDEX = 9;
+const MIN_PINCH_LANDMARK_COUNT = 10;
+const MIN_HAND_SPAN_EPSILON = 1e-6;
+
+const DEFAULT_CLOSE_RATIO_THRESHOLD = 0.25;
+const DEFAULT_OPEN_RATIO_THRESHOLD = 0.4;
+const DEFAULT_DEBOUNCE_FRAMES = 2;
+const DEFAULT_SMOOTHING_ALPHA = 0.45;
 
 export function landmarkToViewport(
   nx: number,
@@ -37,26 +55,24 @@ export function landmarkToViewport(
 }
 
 function distance2D(a: NormalizedPoint, b: NormalizedPoint): number {
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-  return Math.hypot(dx, dy);
+  return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
 /**
  * Computes ratio of thumb-tip (4) to index-tip (8) distance over hand size (wrist 0 to middle MCP 9).
  */
 export function computePinchRatio(landmarks: readonly NormalizedPoint[]): number | null {
-  const wrist = landmarks[0];
-  const thumbTip = landmarks[4];
-  const indexTip = landmarks[8];
-  const middleMcp = landmarks[9];
+  const wrist = landmarks[WRIST_LANDMARK_INDEX];
+  const thumbTip = landmarks[THUMB_TIP_LANDMARK_INDEX];
+  const indexTip = landmarks[INDEX_TIP_LANDMARK_INDEX];
+  const middleMcp = landmarks[MIDDLE_MCP_LANDMARK_INDEX];
 
   if (!wrist || !thumbTip || !indexTip || !middleMcp) {
     return null;
   }
 
   const handSize = distance2D(wrist, middleMcp);
-  if (handSize <= 1e-6) {
+  if (handSize <= MIN_HAND_SPAN_EPSILON) {
     return null;
   }
 
@@ -66,8 +82,8 @@ export function computePinchRatio(landmarks: readonly NormalizedPoint[]): number
 function computePinchMidpointNormalized(
   landmarks: readonly NormalizedPoint[],
 ): NormalizedPoint | null {
-  const thumbTip = landmarks[4];
-  const indexTip = landmarks[8];
+  const thumbTip = landmarks[THUMB_TIP_LANDMARK_INDEX];
+  const indexTip = landmarks[INDEX_TIP_LANDMARK_INDEX];
   if (!thumbTip || !indexTip) {
     return null;
   }
@@ -103,10 +119,10 @@ export class PinchTracker {
   private smoothedPointer: ViewportPoint | null = null;
 
   constructor(config: PinchTrackerConfig = {}) {
-    this.closeThreshold = config.closeThreshold ?? 0.25;
-    this.openThreshold = config.openThreshold ?? 0.4;
-    this.debounceFrames = config.debounceFrames ?? 2;
-    this.smoothingAlpha = config.smoothingAlpha ?? 0.45;
+    this.closeThreshold = config.closeThreshold ?? DEFAULT_CLOSE_RATIO_THRESHOLD;
+    this.openThreshold = config.openThreshold ?? DEFAULT_OPEN_RATIO_THRESHOLD;
+    this.debounceFrames = config.debounceFrames ?? DEFAULT_DEBOUNCE_FRAMES;
+    this.smoothingAlpha = config.smoothingAlpha ?? DEFAULT_SMOOTHING_ALPHA;
   }
 
   isPinching(): boolean {
@@ -119,47 +135,19 @@ export class PinchTracker {
     this.smoothedPointer = null;
   }
 
-  update(
-    landmarks: readonly NormalizedPoint[] | null,
-    viewport: { viewW: number; viewH: number; videoW: number; videoH: number; mirrored: boolean },
-  ): PinchFrameResult {
-    if (!landmarks || landmarks.length < 10) {
-      const wasPinching = this.pinching;
-      this.reset();
-      return {
-        isPinching: false,
-        justClosed: false,
-        justOpened: wasPinching,
-        ratio: null,
-        pointer: null,
-      };
-    }
+  private lostHandResult(): PinchFrameResult {
+    const wasPinching = this.pinching;
+    this.reset();
+    return {
+      isPinching: false,
+      justClosed: false,
+      justOpened: wasPinching,
+      ratio: null,
+      pointer: null,
+    };
+  }
 
-    const ratio = computePinchRatio(landmarks);
-    const midpoint = computePinchMidpointNormalized(landmarks);
-
-    if (ratio === null || midpoint === null) {
-      const wasPinching = this.pinching;
-      this.reset();
-      return {
-        isPinching: false,
-        justClosed: false,
-        justOpened: wasPinching,
-        ratio: null,
-        pointer: null,
-      };
-    }
-
-    const rawPoint = landmarkToViewport(
-      midpoint.x,
-      midpoint.y,
-      viewport.viewW,
-      viewport.viewH,
-      viewport.videoW,
-      viewport.videoH,
-      viewport.mirrored,
-    );
-
+  private smoothPointer(rawPoint: ViewportPoint): ViewportPoint {
     if (!this.smoothedPointer) {
       this.smoothedPointer = rawPoint;
     } else {
@@ -169,7 +157,10 @@ export class PinchTracker {
         y: this.smoothedPointer.y + a * (rawPoint.y - this.smoothedPointer.y),
       };
     }
+    return { ...this.smoothedPointer };
+  }
 
+  private updateHysteresis(ratio: number): { justClosed: boolean; justOpened: boolean } {
     let justClosed = false;
     let justOpened = false;
 
@@ -184,7 +175,10 @@ export class PinchTracker {
       } else {
         this.transitionCounter = 0;
       }
-    } else if (ratio > this.openThreshold) {
+      return { justClosed, justOpened };
+    }
+
+    if (ratio > this.openThreshold) {
       this.transitionCounter += 1;
       if (this.transitionCounter >= this.debounceFrames) {
         this.pinching = false;
@@ -194,13 +188,41 @@ export class PinchTracker {
     } else {
       this.transitionCounter = 0;
     }
+    return { justClosed, justOpened };
+  }
+
+  update(
+    landmarks: readonly NormalizedPoint[] | null,
+    viewport: { viewW: number; viewH: number; videoW: number; videoH: number; mirrored: boolean },
+  ): PinchFrameResult {
+    if (!landmarks || landmarks.length < MIN_PINCH_LANDMARK_COUNT) {
+      return this.lostHandResult();
+    }
+
+    const ratio = computePinchRatio(landmarks);
+    const midpoint = computePinchMidpointNormalized(landmarks);
+    if (ratio === null || midpoint === null) {
+      return this.lostHandResult();
+    }
+
+    const rawPoint = landmarkToViewport(
+      midpoint.x,
+      midpoint.y,
+      viewport.viewW,
+      viewport.viewH,
+      viewport.videoW,
+      viewport.videoH,
+      viewport.mirrored,
+    );
+    const pointer = this.smoothPointer(rawPoint);
+    const { justClosed, justOpened } = this.updateHysteresis(ratio);
 
     return {
       isPinching: this.pinching,
       justClosed,
       justOpened,
       ratio,
-      pointer: { ...this.smoothedPointer },
+      pointer,
     };
   }
 }
