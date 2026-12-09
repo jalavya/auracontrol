@@ -1089,10 +1089,11 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
         }
       }
 
-      const nextTurns: AgentTurn[] = [
-        ...state.recentTurns,
-        { role: 'assistant', text: action.say.slice(0, MAX_RECENT_TURN_LENGTH) },
-      ].slice(-MAX_RECENT_TURNS);
+      const assistantTurn: AgentTurn = {
+        role: 'assistant',
+        text: action.say.slice(0, MAX_RECENT_TURN_LENGTH),
+      };
+      const nextTurns: AgentTurn[] = [...state.recentTurns, assistantTurn].slice(-MAX_RECENT_TURNS);
 
       return {
         ...state,

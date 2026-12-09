@@ -10,7 +10,7 @@ async function expectAccessible(container: HTMLElement): Promise<void> {
   expect(results.violations).toEqual([]);
 }
 
-describe('Accessibility, keyboard navigation, dialogs, and theme contrast', () => {
+describe('Accessibility, keyboard move mode, shortcut toggle, no-camera mode, and contrast', () => {
   it('verifies >= 4.5:1 WCAG contrast ratio for every token pair in all themes', () => {
     for (const theme of THEME_TOKEN_SETS) {
       const pairs: ReadonlyArray<[string, string, string]> = [
@@ -34,76 +34,69 @@ describe('Accessibility, keyboard navigation, dialogs, and theme contrast', () =
     }
   });
 
-  it('passes vitest-axe across welcome, workspace, empty/goal form, Ask AI dialog, and settings modal', async () => {
+  it('passes vitest-axe in no-camera mode across dock, Demo Mode cards, Ask AI dialog, Camera consent, and Settings', async () => {
     const user = userEvent.setup();
     const { container } = render(<App />);
 
-    // Skip link & landmarks present
-    expect(screen.getByRole('link', { name: /Skip to main content/i })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Skip to controls/i })).toBeInTheDocument();
     expect(screen.getByRole('banner')).toBeInTheDocument();
     expect(screen.getByRole('main')).toBeInTheDocument();
-    expect(screen.getByRole('contentinfo')).toBeInTheDocument();
-
     await expectAccessible(container);
 
-    // Enter workspace
-    await user.click(screen.getByRole('button', { name: /I Understand — Open Workspace/i }));
-    expect(screen.getByRole('navigation', { name: /Workspace steps/i })).toBeInTheDocument();
+    // Launch Cooking Demo with camera completely off (no-camera mode)
+    await user.click(screen.getByRole('button', { name: /Cooking Demo/i }));
+    expect(screen.getByRole('heading', { name: /Garlic-Herb Skillet Pasta/i })).toBeInTheDocument();
     await expectAccessible(container);
 
-    // Open Ask AI confirmation dialog via keyboard shortcut '3', check Escape closes
+    // Open Ask AI confirmation dialog via '3', verify Escape closes
     await user.keyboard('3');
-    const askDialog = screen.getByRole('dialog', { name: /Ask Gemini about/i });
+    const askDialog = screen.getByRole('dialog', { name: /Ask AuraControl/i });
     expect(askDialog).toBeInTheDocument();
     await expectAccessible(container);
-
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: /Ask Gemini about/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: /Ask AuraControl/i })).not.toBeInTheDocument();
 
-    // Open Settings modal and check axe + focus trap
-    await user.click(screen.getByRole('button', { name: /^Settings$/i }));
+    // Open Camera consent dialog and close cleanly
+    await user.click(screen.getByRole('button', { name: /Enable Camera|No Camera/i }));
+    const camDialog = screen.queryByRole('dialog', { name: /Enable On-Device Camera/i });
+    if (camDialog) {
+      await expectAccessible(container);
+      await user.click(within(camDialog).getByRole('button', { name: /Keep Camera Off/i }));
+    }
+
+    // Open HUD Menu -> Settings modal and audit with axe
+    await user.click(screen.getByRole('button', { name: /Workspace menu/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^Settings$/i }));
     const settingsDialog = screen.getByRole('dialog', { name: /Display & Accessibility Settings/i });
-    expect(settingsDialog).toBeInTheDocument();
     await expectAccessible(container);
-
     await user.click(within(settingsDialog).getByRole('button', { name: /^Done$/i }));
-    expect(
-      screen.queryByRole('dialog', { name: /Display & Accessibility Settings/i }),
-    ).not.toBeInTheDocument();
-
-    // Empty workspace + GoalForm heading order & axe check
-    await user.click(screen.getByRole('button', { name: /Clear/i }));
-    expect(screen.getByRole('heading', { level: 1, name: /No Workspace Active/i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 2, name: /Create AI Plan from Goal/i })).toBeInTheDocument();
-    await expectAccessible(container);
   });
 
-  it('supports keyboard navigation, moves focus to active card, and honors single-key toggle', async () => {
+  it('supports keyboard move mode on card Move handle and single-key shortcut toggle', async () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /I Understand — Open Workspace/i }));
+    await user.click(screen.getByRole('button', { name: /Repair Demo/i }));
+    const moveBtn = screen.getByRole('button', { name: /Move Fix Dripping Compression Faucet/i });
 
-    // Press '2' -> moves to Step 2 and moves focus to active card (<article>)
+    // Enter starts move mode; arrow keys move; Escape exits
+    moveBtn.focus();
+    await user.keyboard('{Enter}');
+    expect(moveBtn).toHaveAttribute('aria-pressed', 'true');
+    await user.keyboard('{ArrowRight}{Shift>}{ArrowDown}{/Shift}{Escape}');
+    expect(moveBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Single-key shortcuts work initially ('2' -> NEXT), and stop when disabled in Settings
     await user.keyboard('2');
-    expect(screen.getByText(/^Step 2 of 5$/)).toBeInTheDocument();
-    expect(document.activeElement?.tagName).toBe('ARTICLE');
+    expect(screen.getByText(/^Step 2 of 4$/)).toBeInTheDocument();
 
-    // Press 'l' -> locks controls, Escape unlocks
-    await user.keyboard('l');
-    expect(screen.getByRole('button', { name: /^Unlock$/i })).toBeInTheDocument();
-    await user.keyboard('{Escape}');
-    expect(screen.getByRole('button', { name: /^Lock$/i })).toBeInTheDocument();
-
-    // Disable single-key shortcuts in Settings (WCAG 2.1.4)
-    await user.click(screen.getByRole('button', { name: /^Settings$/i }));
+    await user.click(screen.getByRole('button', { name: /Workspace menu/i }));
+    await user.click(screen.getByRole('menuitem', { name: /^Settings$/i }));
     const settingsDialog = screen.getByRole('dialog', { name: /Display & Accessibility Settings/i });
     await user.click(within(settingsDialog).getByLabelText(/Single-Key Shortcuts/i));
     await user.click(within(settingsDialog).getByRole('button', { name: /^Done$/i }));
 
     await user.keyboard('p');
-    expect(screen.getByText(/^Step 2 of 5$/)).toBeInTheDocument();
-    await user.keyboard('{ArrowLeft}');
-    expect(screen.getByText(/^Step 1 of 5$/)).toBeInTheDocument();
+    expect(screen.getByText(/^Step 2 of 4$/)).toBeInTheDocument();
   });
 });

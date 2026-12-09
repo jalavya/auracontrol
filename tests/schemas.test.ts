@@ -1,258 +1,199 @@
 import { describe, expect, it } from 'vitest';
-import { SAMPLE_WORKSPACES } from '../src/lib/sampleWorkspaces';
 import {
-  AssistRequestSchema,
-  AssistResponseSchema,
+  AgentRequestSchema,
+  AgentResponseSchema,
   HealthResponseSchema,
-  IntentRequestSchema,
-  IntentResponseSchema,
-  MAX_ASSIST_QUESTION_LENGTH,
-  MAX_INTENT_LENGTH,
-  MAX_STEP_DETAIL_LENGTH,
-  MAX_STEP_TITLE_LENGTH,
-  MAX_STEPS_COUNT,
-  MAX_TIMER_SECONDS,
-  MAX_UNDO_STACK_SIZE,
-  MIN_TIMER_SECONDS,
+  MAX_AGENT_ACTIONS,
+  MAX_AGENT_MESSAGE_LENGTH,
+  MAX_AGENT_SAY_LENGTH,
+  MAX_CARD_SUMMARY_LENGTH,
+  MAX_NOTE_BODY_LENGTH,
+} from '../src/lib/agentSchema';
+import { DEMO_SCENARIOS } from '../src/lib/sampleWorkspaces';
+import {
+  CardSchema,
+  MAX_OPEN_CARDS,
   PERSISTED_STATE_VERSION,
   PersistedWorkspaceStateSchema,
-  StepSchema,
-  TimerSecondsSchema,
-  WorkspaceSchema,
 } from '../src/lib/schemas';
 
-describe('schemas', () => {
-  it('validates all sample workspaces as valid Demo Mode workspaces', () => {
-    expect(SAMPLE_WORKSPACES.length).toBe(3);
-    for (const sample of SAMPLE_WORKSPACES) {
-      const parsed = WorkspaceSchema.safeParse(sample);
-      expect(parsed.success).toBe(true);
-      expect(sample.isDemo).toBe(true);
+describe('schemas and agentSchema', () => {
+  it('validates all Demo Mode canned agent responses', () => {
+    expect(DEMO_SCENARIOS).toHaveLength(3);
+    for (const scenario of DEMO_SCENARIOS) {
+      expect(AgentResponseSchema.safeParse(scenario.response).success).toBe(true);
     }
   });
 
-  it('rejects unknown fields on StepSchema and WorkspaceSchema (.strict())', () => {
-    const stepResult = StepSchema.safeParse({
-      id: 'step-1',
-      title: 'Boil water',
-      detail: 'Heat water in a pot until simmering.',
-      extraField: 'should-fail',
-    });
-    expect(stepResult.success).toBe(false);
-
-    const sample = SAMPLE_WORKSPACES[0];
-    expect(sample).toBeDefined();
-    const workspaceResult = WorkspaceSchema.safeParse({
-      ...sample,
-      unexpected: true,
-    });
-    expect(workspaceResult.success).toBe(false);
-  });
-
-  it('enforces StepSchema title, detail, id, and duration bounds', () => {
+  it('rejects unknown operations, > 4 actions, oversized fields, and extra keys on agentSchema', () => {
+    // Unknown operation
     expect(
-      StepSchema.safeParse({
-        id: 'bad id with spaces',
-        title: 'Valid title',
-        detail: 'Valid step instructions.',
+      AgentResponseSchema.safeParse({
+        say: 'Okay',
+        actions: [{ op: 'delete_everything' }],
       }).success,
     ).toBe(false);
 
+    // More than 4 actions
     expect(
-      StepSchema.safeParse({
-        id: 'step-1',
-        title: 'A',
-        detail: 'Valid step instructions.',
+      AgentResponseSchema.safeParse({
+        say: 'Created 5 notes.',
+        actions: Array.from({ length: MAX_AGENT_ACTIONS + 1 }, (_, i) => ({
+          op: 'create_note',
+          title: `Note ${String(i + 1)}`,
+          body: 'Note body text.',
+        })),
       }).success,
     ).toBe(false);
 
+    // Oversized say (> 300)
     expect(
-      StepSchema.safeParse({
-        id: 'step-1',
-        title: 'x'.repeat(MAX_STEP_TITLE_LENGTH + 1),
-        detail: 'Valid step instructions.',
+      AgentResponseSchema.safeParse({
+        say: 'x'.repeat(MAX_AGENT_SAY_LENGTH + 1),
+        actions: [],
       }).success,
     ).toBe(false);
 
+    // Oversized note body (> 800)
     expect(
-      StepSchema.safeParse({
-        id: 'step-1',
-        title: 'Valid title',
-        detail: 'y'.repeat(MAX_STEP_DETAIL_LENGTH + 1),
+      AgentResponseSchema.safeParse({
+        say: 'Note created.',
+        actions: [{ op: 'create_note', title: 'Big note', body: 'y'.repeat(MAX_NOTE_BODY_LENGTH + 1) }],
       }).success,
     ).toBe(false);
 
+    // Extra keys on AgentResponse (.strict())
     expect(
-      StepSchema.safeParse({
-        id: 'step-1',
-        title: 'Valid title',
-        detail: 'Valid step instructions.',
-        durationSeconds: MAX_TIMER_SECONDS + 1,
+      AgentResponseSchema.safeParse({
+        say: 'Done',
+        actions: [],
+        unexpected: true,
+      }).success,
+    ).toBe(false);
+
+    // Extra keys on operation (.strict())
+    expect(
+      AgentResponseSchema.safeParse({
+        say: 'Timer set',
+        actions: [{ op: 'create_timer', title: 'Tea', seconds: 120, extra: 'bad' }],
       }).success,
     ).toBe(false);
   });
 
-  it('enforces MAX_STEPS_COUNT on WorkspaceSchema', () => {
-    const steps = Array.from({ length: MAX_STEPS_COUNT + 1 }, (_, i) => ({
-      id: `step-${String(i + 1)}`,
-      title: `Step ${String(i + 1)}`,
-      detail: 'Detailed instruction for this step.',
-    }));
-    const result = WorkspaceSchema.safeParse({
-      id: 'too-many',
-      title: 'Too many steps',
-      goal: 'Test step ceiling enforcement.',
-      category: 'custom',
-      isDemo: false,
-      steps,
-    });
-    expect(result.success).toBe(false);
-  });
-
-  it('validates IntentRequestSchema and IntentResponseSchema strictly', () => {
+  it('validates AgentRequestSchema bounds strictly', () => {
     expect(
-      IntentRequestSchema.safeParse({
-        goal: 'Make pour-over coffee in 5 minutes',
-        stepCount: 5,
-        language: 'en',
-        context: 'Single cup ceramic dripper',
+      AgentRequestSchema.safeParse({
+        message: 'Help me boil pasta',
+        lang: 'en',
+        context: {
+          cards: [{ id: 'c-1', type: 'note', title: 'Kitchen', summary: 'Salt water' }],
+          focusedId: 'c-1',
+          recentTurns: [{ role: 'user', text: 'Hi' }],
+        },
       }).success,
     ).toBe(true);
 
+    // Oversized message
     expect(
-      IntentRequestSchema.safeParse({
-        goal: 'hi',
-        stepCount: 5,
-        language: 'en',
+      AgentRequestSchema.safeParse({
+        message: 'a'.repeat(MAX_AGENT_MESSAGE_LENGTH + 1),
+        lang: 'en',
+        context: { cards: [], focusedId: null, recentTurns: [] },
       }).success,
     ).toBe(false);
 
+    // Oversized card summary
     expect(
-      IntentRequestSchema.safeParse({
-        goal: 'Valid goal',
-        stepCount: 2,
-        language: 'en',
+      AgentRequestSchema.safeParse({
+        message: 'Check summary',
+        lang: 'hi',
+        context: {
+          cards: [
+            {
+              id: 'c-1',
+              type: 'note',
+              title: 'Note',
+              summary: 's'.repeat(MAX_CARD_SUMMARY_LENGTH + 1),
+            },
+          ],
+          focusedId: null,
+          recentTurns: [],
+        },
       }).success,
     ).toBe(false);
-
-    expect(
-      IntentRequestSchema.safeParse({
-        goal: 'a'.repeat(MAX_INTENT_LENGTH + 1),
-        stepCount: 5,
-        language: 'en',
-      }).success,
-    ).toBe(false);
-
-    expect(
-      IntentRequestSchema.safeParse({
-        goal: 'Valid intent',
-        stepCount: 5,
-        language: 'en',
-        extra: 123,
-      }).success,
-    ).toBe(false);
-
-    expect(
-      IntentResponseSchema.safeParse({
-        title: 'Pour-Over Coffee',
-        goal: 'Brew pour-over coffee cleanly',
-        category: 'cooking',
-        language: 'en',
-        steps: [
-          { id: 's-1', title: 'Boil water', detail: 'Heat filtered water to 93C.' },
-          { id: 's-2', title: 'Rinse filter', detail: 'Wet paper filter in dripper.' },
-          { id: 's-3', title: 'Bloom and pour', detail: 'Pour slowly in spirals.' },
-        ],
-      }).success,
-    ).toBe(true);
   });
 
-  it('validates AssistRequestSchema, AssistResponseSchema, and HealthResponseSchema strictly', () => {
+  it('validates CardSchema variants and HealthResponseSchema', () => {
     expect(
-      AssistRequestSchema.safeParse({
-        mode: 'explain',
-        workspaceTitle: 'Pasta Night',
-        stepId: 'cook-1',
-        stepTitle: 'Boil water',
-        stepDetail: 'Bring salted water to a rolling boil.',
-        language: 'en',
-        question: 'How much salt?',
-      }).success,
-    ).toBe(true);
-
-    expect(
-      AssistRequestSchema.safeParse({
-        mode: 'invalid-mode',
-        workspaceTitle: 'Pasta Night',
-        stepId: 'cook-1',
-        stepTitle: 'Boil water',
-        stepDetail: 'Bring salted water to a rolling boil.',
-      }).success,
-    ).toBe(false);
-
-    expect(
-      AssistRequestSchema.safeParse({
-        mode: 'clarify',
-        workspaceTitle: 'Pasta Night',
-        stepId: 'cook-1',
-        stepTitle: 'Boil water',
-        stepDetail: 'Bring salted water to a rolling boil.',
-        question: 'q'.repeat(MAX_ASSIST_QUESTION_LENGTH + 1),
-      }).success,
-    ).toBe(false);
-
-    expect(
-      AssistResponseSchema.safeParse({
-        title: 'Step Explanation',
-        answer: 'Salting the water seasons the pasta from within.',
-        keyPoints: ['Use 1 tablespoon per pot', 'Wait for a rolling boil'],
+      CardSchema.safeParse({
+        id: 'timer-1',
+        type: 'timer',
+        title: 'Tea Timer',
+        layout: { x: 0.1, y: 0.2, z: 1, collapsed: false, pinned: false },
+        content: { totalSeconds: 180, remainingSeconds: 180, running: false, endAtMs: null },
       }).success,
     ).toBe(true);
 
     expect(
       HealthResponseSchema.safeParse({
         ok: true,
-        geminiConfigured: false,
+        geminiConfigured: true,
         modelConfigured: true,
         appOriginConfigured: false,
       }).success,
     ).toBe(true);
   });
 
-  it('validates TimerSecondsSchema bounds', () => {
-    expect(TimerSecondsSchema.safeParse(MIN_TIMER_SECONDS).success).toBe(true);
-    expect(TimerSecondsSchema.safeParse(MAX_TIMER_SECONDS).success).toBe(true);
-    expect(TimerSecondsSchema.safeParse(MIN_TIMER_SECONDS - 1).success).toBe(false);
-    expect(TimerSecondsSchema.safeParse(MAX_TIMER_SECONDS + 1).success).toBe(false);
-    expect(TimerSecondsSchema.safeParse(10.5).success).toBe(false);
-  });
-
-  it('rejects invalid version and oversized undoStack on PersistedWorkspaceStateSchema', () => {
-    const oversizedUndo = Array.from({ length: MAX_UNDO_STACK_SIZE + 1 }, (_, i) => ({
-      kind: 'EDIT_STEP' as const,
-      stepId: 'cook-1',
-      field: 'title' as const,
-      previousValue: `Title ${String(i)}`,
+  it('enforces version 2 and max 8 open cards on PersistedWorkspaceStateSchema', () => {
+    const nineCards = Array.from({ length: MAX_OPEN_CARDS + 1 }, (_, i) => ({
+      id: `note-${String(i + 1)}`,
+      type: 'note' as const,
+      title: `Note ${String(i + 1)}`,
+      layout: { x: 0.1, y: 0.2, z: i + 1, collapsed: false, pinned: false },
+      content: { body: 'Body' },
     }));
 
-    const result = PersistedWorkspaceStateSchema.safeParse({
-      version: PERSISTED_STATE_VERSION + 1,
-      hasConsented: true,
-      workspace: SAMPLE_WORKSPACES[0] ?? null,
-      activeStepIndex: 0,
-      completedStepIds: [],
-      edits: {},
-      undoStack: oversizedUndo,
-      locked: false,
-      inputMode: 'touch',
-      preferences: {
-        theme: 'system',
-        highContrast: false,
-        textSize: 'standard',
-        reducedMotion: false,
-        singleKeyShortcuts: true,
-      },
-    });
-    expect(result.success).toBe(false);
+    expect(
+      PersistedWorkspaceStateSchema.safeParse({
+        version: PERSISTED_STATE_VERSION,
+        hasConsented: true,
+        cards: nineCards,
+        focusedCardId: null,
+        undoStack: [],
+        locked: false,
+        language: 'en',
+        preferences: {
+          theme: 'system',
+          highContrast: false,
+          textSize: 'standard',
+          reducedMotion: false,
+          singleKeyShortcuts: true,
+          showHandLines: true,
+        },
+        recentTurns: [],
+      }).success,
+    ).toBe(false);
+
+    // Rejects version 1
+    expect(
+      PersistedWorkspaceStateSchema.safeParse({
+        version: 1,
+        hasConsented: true,
+        cards: [],
+        focusedCardId: null,
+        undoStack: [],
+        locked: false,
+        language: 'en',
+        preferences: {
+          theme: 'system',
+          highContrast: false,
+          textSize: 'standard',
+          reducedMotion: false,
+          singleKeyShortcuts: true,
+          showHandLines: true,
+        },
+        recentTurns: [],
+      }).success,
+    ).toBe(false);
   });
 });

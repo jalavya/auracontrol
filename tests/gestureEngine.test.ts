@@ -95,5 +95,12 @@ describe('gestureEngine', () => {
     );
     expect(whileHidden.state).toBe('IDLE');
     expect(whileHidden.triggeredAction).toBeNull();
+
+    const whilePinching = engine.processFrame(
+      { gesture: 'Closed_Fist', confidence: 0.95 },
+      { locked: false, hidden: false, isConfirmationOpen: false, suppressed: true },
+    );
+    expect(whilePinching.state).toBe('IDLE');
+    expect(whilePinching.triggeredAction).toBeNull();
   });
 });
