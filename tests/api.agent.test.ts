@@ -240,18 +240,16 @@ describe('API handlers (/api/agent, /api/health)', () => {
     fetchSpy.mockResolvedValueOnce(
       new Response(JSON.stringify({ error: 'Too fast' }), { status: 429 }),
     );
-    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
-      status: 429,
-      message: expect.stringMatching(/rate limit/i),
-    });
+    const rateLimited = sendAgentMessage(VALID_AGENT_REQUEST);
+    await expect(rateLimited).rejects.toMatchObject({ status: 429 });
+    await expect(rateLimited).rejects.toThrow(/rate limit/i);
 
     fetchSpy.mockResolvedValueOnce(
       new Response(JSON.stringify({ error: 'Down' }), { status: 502 }),
     );
-    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
-      status: 502,
-      message: expect.stringMatching(/Demo Mode/i),
-    });
+    const badGateway = sendAgentMessage(VALID_AGENT_REQUEST);
+    await expect(badGateway).rejects.toMatchObject({ status: 502 });
+    await expect(badGateway).rejects.toThrow(/Demo Mode/i);
 
     // Server error JSON with custom message (400) and unreadable 200 JSON
     fetchSpy.mockResolvedValueOnce(
@@ -263,21 +261,15 @@ describe('API handlers (/api/agent, /api/health)', () => {
     });
 
     fetchSpy.mockResolvedValueOnce(new Response('not json', { status: 200 }));
-    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
-      message: expect.stringMatching(/unreadable/i),
-    });
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toThrow(/unreadable/i);
 
     // Invalid schema on 200
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ unexpected: true }), { status: 200 }));
-    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
-      message: expect.stringMatching(/schema/i),
-    });
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toThrow(/schema/i);
 
     // Network failure
     fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
-    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
-      message: expect.stringMatching(/Network error/i),
-    });
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toThrow(/Network error/i);
 
     // Client timeout branch
     fetchSpy.mockImplementationOnce(

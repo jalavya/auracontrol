@@ -44,19 +44,6 @@ export {
 const TIMER_SYNC_INTERVAL_MS = 500;
 const STORAGE_DEBOUNCE_MS = 250;
 
-function pickPersistedSnapshot(s: WorkspaceState) {
-  return {
-    hasConsented: s.hasConsented,
-    cards: s.cards,
-    focusedCardId: s.focusedCardId,
-    undoStack: s.undoStack,
-    locked: s.locked,
-    language: s.language,
-    preferences: s.preferences,
-    recentTurns: s.recentTurns,
-  };
-}
-
 interface WorkspaceActionsValue {
   dispatchAction: ActionDispatcher;
   dispatchSystem: React.Dispatch<WorkspaceSystemAction>;
@@ -112,7 +99,30 @@ export function WorkspaceProvider({
 
   const persistTimerRef = useRef<number | null>(null);
   const debounceNextPersistRef = useRef(false);
-  const lastPersistedSnapshotRef = useRef(pickPersistedSnapshot(state));
+  const {
+    hasConsented,
+    cards,
+    focusedCardId,
+    undoStack,
+    locked,
+    language,
+    preferences,
+    recentTurns,
+  } = state;
+  const persistedSnapshot = useMemo(
+    () => ({
+      hasConsented,
+      cards,
+      focusedCardId,
+      undoStack,
+      locked,
+      language,
+      preferences,
+      recentTurns,
+    }),
+    [hasConsented, cards, focusedCardId, undoStack, locked, language, preferences, recentTurns],
+  );
+  const lastPersistedSnapshotRef = useRef(persistedSnapshot);
 
   const flushPersist = useCallback(() => {
     if (persistTimerRef.current !== null) {
@@ -123,22 +133,10 @@ export function WorkspaceProvider({
   }, [initialStorage]);
 
   useEffect(() => {
-    const prev = lastPersistedSnapshotRef.current;
-    const persistedChanged =
-      prev.hasConsented !== state.hasConsented ||
-      prev.cards !== state.cards ||
-      prev.focusedCardId !== state.focusedCardId ||
-      prev.undoStack !== state.undoStack ||
-      prev.locked !== state.locked ||
-      prev.language !== state.language ||
-      prev.preferences !== state.preferences ||
-      prev.recentTurns !== state.recentTurns;
-
-    if (!persistedChanged) {
+    if (lastPersistedSnapshotRef.current === persistedSnapshot) {
       return;
     }
-
-    lastPersistedSnapshotRef.current = pickPersistedSnapshot(state);
+    lastPersistedSnapshotRef.current = persistedSnapshot;
 
     if (debounceNextPersistRef.current) {
       debounceNextPersistRef.current = false;
@@ -147,24 +145,13 @@ export function WorkspaceProvider({
       }
       persistTimerRef.current = window.setTimeout(() => {
         persistTimerRef.current = null;
-        savePersistedState(stateRef.current, initialStorage);
+        savePersistedState(persistedSnapshot, initialStorage);
       }, STORAGE_DEBOUNCE_MS);
       return;
     }
 
     flushPersist();
-  }, [
-    state.hasConsented,
-    state.cards,
-    state.focusedCardId,
-    state.undoStack,
-    state.locked,
-    state.language,
-    state.preferences,
-    state.recentTurns,
-    initialStorage,
-    flushPersist,
-  ]);
+  }, [persistedSnapshot, initialStorage, flushPersist]);
 
   useEffect(() => {
     const handlePageHide = (): void => {
