@@ -4,6 +4,7 @@ node_modules/
 # Build outputs
 dist/
 coverage/
+public/wasm/
 
 # Environment variables (never commit real secrets)
 .env

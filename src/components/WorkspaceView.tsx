@@ -20,6 +20,7 @@ import { SAMPLE_WORKSPACES } from '../lib/sampleWorkspaces';
 import type { ActionDispatcher } from '../lib/actions';
 import type { EffectiveStep } from '../lib/offlineAssist';
 import type { WorkspaceState, WorkspaceSystemAction } from '../store/workspaceStore';
+import { CameraHud } from './CameraHud';
 import { GoalForm } from './GoalForm';
 import { StepCard } from './StepCard';
 
@@ -465,44 +466,55 @@ export function WorkspaceView({
           </section>
         </div>
 
-        <nav aria-label="Workspace steps" className="aura-surface rounded-2xl p-4 space-y-2">
-          <h2 className="text-base font-bold px-1">All Steps</h2>
-          <ol className="space-y-2">
-            {effectiveSteps.map((step, index) => {
-              const isCurrent = index === state.activeStepIndex;
-              const done = state.completedStepIds.includes(step.id);
-              return (
-                <li key={step.id}>
-                  <button
-                    type="button"
-                    disabled={state.locked}
-                    aria-current={isCurrent ? 'step' : undefined}
-                    onClick={() => {
-                      dispatchSystem({ type: 'SELECT_STEP', index });
-                    }}
-                    className={`min-h-11 w-full rounded-xl px-3 py-2.5 text-left flex items-start gap-2.5 text-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
-                      isCurrent ? 'aura-btn-primary font-semibold' : 'aura-btn-secondary'
-                    }`}
-                  >
-                    {done ? (
-                      <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-                    ) : (
-                      <Circle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-                    )}
-                    <span className="flex-1">
-                      <span className="block">
-                        {String(index + 1)}. {step.title}
+        <div className="space-y-4">
+          <nav aria-label="Workspace steps" className="aura-surface rounded-2xl p-4 space-y-2">
+            <h2 className="text-base font-bold px-1">All Steps</h2>
+            <ol className="space-y-2">
+              {effectiveSteps.map((step, index) => {
+                const isCurrent = index === state.activeStepIndex;
+                const done = state.completedStepIds.includes(step.id);
+                return (
+                  <li key={step.id}>
+                    <button
+                      type="button"
+                      disabled={state.locked}
+                      aria-current={isCurrent ? 'step' : undefined}
+                      onClick={() => {
+                        dispatchSystem({ type: 'SELECT_STEP', index });
+                      }}
+                      className={`min-h-11 w-full rounded-xl px-3 py-2.5 text-left flex items-start gap-2.5 text-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
+                        isCurrent ? 'aura-btn-primary font-semibold' : 'aura-btn-secondary'
+                      }`}
+                    >
+                      {done ? (
+                        <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      ) : (
+                        <Circle className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+                      )}
+                      <span className="flex-1">
+                        <span className="block">
+                          {String(index + 1)}. {step.title}
+                        </span>
+                        <span className="block text-xs opacity-85">
+                          {done ? 'Completed' : isCurrent ? 'Current step' : 'Pending'}
+                        </span>
                       </span>
-                      <span className="block text-xs opacity-85">
-                        {done ? 'Completed' : isCurrent ? 'Current step' : 'Pending'}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ol>
-        </nav>
+                    </button>
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+
+          <CameraHud
+            locked={state.locked}
+            isConfirmationOpen={state.pendingAskAi !== null}
+            dispatchAction={dispatchAction}
+            onAnnounce={(message) => {
+              dispatchSystem({ type: 'ANNOUNCE', message });
+            }}
+          />
+        </div>
       </div>
     </div>
   );
