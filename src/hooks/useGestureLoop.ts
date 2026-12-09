@@ -390,6 +390,7 @@ export function useGestureLoop({
 
     stopCamera();
     activeSessionRef.current = true;
+    const isSessionStopped = (): boolean => !activeSessionRef.current;
     commitHudIfChanged(createHudSnapshot({ status: 'initializing' }));
 
     try {
@@ -403,7 +404,7 @@ export function useGestureLoop({
         audio: false,
       });
 
-      if (!activeSessionRef.current) {
+      if (isSessionStopped()) {
         for (const track of stream.getTracks()) track.stop();
         return;
       }
@@ -415,7 +416,7 @@ export function useGestureLoop({
       }
 
       const recognizer = await createVisionRecognizer();
-      if (!activeSessionRef.current) {
+      if (isSessionStopped()) {
         recognizer.close();
         return;
       }

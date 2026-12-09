@@ -395,24 +395,29 @@ function applyTimerAction(
 function syncRunningTimers(state: WorkspaceState, nowMs: number): WorkspaceState {
   let finishedTitle: string | null = null;
   let changed = false;
-  const nextCards = state.cards.map((card) => {
+  const nextCards: Card[] = [];
+
+  for (const card of state.cards) {
     if (card.type !== 'timer' || !card.content.running || card.content.endAtMs === null) {
-      return card;
+      nextCards.push(card);
+      continue;
     }
     const remaining = Math.max(0, Math.ceil((card.content.endAtMs - nowMs) / MS_PER_SECOND));
     if (remaining === card.content.remainingSeconds && remaining > 0) {
-      return card;
+      nextCards.push(card);
+      continue;
     }
     changed = true;
     if (remaining === 0) {
       finishedTitle = card.title;
-      return {
+      nextCards.push({
         ...card,
         content: { ...card.content, remainingSeconds: 0, running: false, endAtMs: null },
-      };
+      });
+    } else {
+      nextCards.push({ ...card, content: { ...card.content, remainingSeconds: remaining } });
     }
-    return { ...card, content: { ...card.content, remainingSeconds: remaining } };
-  });
+  }
 
   if (!changed) return state;
   return {

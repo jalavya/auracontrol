@@ -44,7 +44,20 @@ export {
 const TIMER_SYNC_INTERVAL_MS = 500;
 const STORAGE_DEBOUNCE_MS = 250;
 
-export interface WorkspaceActionsValue {
+function pickPersistedSnapshot(s: WorkspaceState) {
+  return {
+    hasConsented: s.hasConsented,
+    cards: s.cards,
+    focusedCardId: s.focusedCardId,
+    undoStack: s.undoStack,
+    locked: s.locked,
+    language: s.language,
+    preferences: s.preferences,
+    recentTurns: s.recentTurns,
+  };
+}
+
+interface WorkspaceActionsValue {
   dispatchAction: ActionDispatcher;
   dispatchSystem: React.Dispatch<WorkspaceSystemAction>;
   speakText: (text: string, lang?: AgentLang) => void;
@@ -99,16 +112,7 @@ export function WorkspaceProvider({
 
   const persistTimerRef = useRef<number | null>(null);
   const debounceNextPersistRef = useRef(false);
-  const lastPersistedSnapshotRef = useRef({
-    hasConsented: state.hasConsented,
-    cards: state.cards,
-    focusedCardId: state.focusedCardId,
-    undoStack: state.undoStack,
-    locked: state.locked,
-    language: state.language,
-    preferences: state.preferences,
-    recentTurns: state.recentTurns,
-  });
+  const lastPersistedSnapshotRef = useRef(pickPersistedSnapshot(state));
 
   const flushPersist = useCallback(() => {
     if (persistTimerRef.current !== null) {
@@ -134,16 +138,7 @@ export function WorkspaceProvider({
       return;
     }
 
-    lastPersistedSnapshotRef.current = {
-      hasConsented: state.hasConsented,
-      cards: state.cards,
-      focusedCardId: state.focusedCardId,
-      undoStack: state.undoStack,
-      locked: state.locked,
-      language: state.language,
-      preferences: state.preferences,
-      recentTurns: state.recentTurns,
-    };
+    lastPersistedSnapshotRef.current = pickPersistedSnapshot(state);
 
     if (debounceNextPersistRef.current) {
       debounceNextPersistRef.current = false;

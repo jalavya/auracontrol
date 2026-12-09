@@ -33,7 +33,7 @@ const DEFAULT_CARD_POSITIONS: ReadonlyArray<{ x: number; y: number }> = [
   { x: 0.52, y: 0.28 },
 ];
 
-export function clampFraction(value: number, min = MIN_CLAMP_X, max = MAX_DEFAULT_CLAMP_X): number {
+function clampFraction(value: number, min = MIN_CLAMP_X, max = MAX_DEFAULT_CLAMP_X): number {
   if (!Number.isFinite(value)) return min;
   return Math.min(max, Math.max(min, value));
 }

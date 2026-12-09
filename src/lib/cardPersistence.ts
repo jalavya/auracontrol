@@ -17,7 +17,7 @@ import {
 export const STORAGE_KEY = 'auracontrol.workspace.v2';
 export const LEGACY_STORAGE_KEY_V1 = 'auracontrol.workspace.v1';
 
-export const DEFAULT_PREFERENCES: Preferences = {
+const DEFAULT_PREFERENCES: Preferences = {
   theme: 'system',
   highContrast: false,
   textSize: 'standard',

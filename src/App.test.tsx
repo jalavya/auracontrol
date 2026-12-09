@@ -46,29 +46,33 @@ describe('AuraControl App integration', () => {
     const user = userEvent.setup();
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
-    fetchSpy.mockImplementation(async (input) => {
+    fetchSpy.mockImplementation((input) => {
       const url = typeof input === 'string' ? input : input instanceof Request ? input.url : '';
       if (url.endsWith('/api/health')) {
-        return new Response(
-          JSON.stringify({
-            ok: true,
-            geminiConfigured: true,
-            modelConfigured: true,
-            appOriginConfigured: false,
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              ok: true,
+              geminiConfigured: true,
+              modelConfigured: true,
+              appOriginConfigured: false,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
         );
       }
-      return new Response(
-        JSON.stringify({
-          say: 'Created your tea checklist, prep note, and 3-minute brew timer.',
-          actions: [
-            { op: 'create_checklist', title: 'Tea Ingredients', items: ['Loose leaf tea', 'Hot water'] },
-            { op: 'create_note', title: 'Brew Tip', body: 'Steep covered for full aroma.' },
-            { op: 'create_timer', title: 'Tea Timer', seconds: 180 },
-          ],
-        }),
-        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            say: 'Created your tea checklist, prep note, and 3-minute brew timer.',
+            actions: [
+              { op: 'create_checklist', title: 'Tea Ingredients', items: ['Loose leaf tea', 'Hot water'] },
+              { op: 'create_note', title: 'Brew Tip', body: 'Steep covered for full aroma.' },
+              { op: 'create_timer', title: 'Tea Timer', seconds: 180 },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        ),
       );
     });
 
