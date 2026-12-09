@@ -103,4 +103,26 @@ describe('gestureEngine', () => {
     expect(whilePinching.state).toBe('IDLE');
     expect(whilePinching.triggeredAction).toBeNull();
   });
+
+  it('exposes getState, reset, and single-frame immediate hold entry edge cases', () => {
+    let now = 500;
+    const engine = new GestureEngine({
+      minConsecutiveFrames: 1,
+      holdMs: 300,
+      cooldownMs: 400,
+      clock: () => now,
+    });
+    const ctx = { locked: false, hidden: false, isConfirmationOpen: false };
+
+    const entered = engine.processFrame({ gesture: 'Victory', confidence: 0.9 }, ctx);
+    expect(entered.state).toBe('HOLDING');
+    expect(engine.getState()).toBe('HOLDING');
+
+    now += 350;
+    const fired = engine.processFrame({ gesture: 'Victory', confidence: 0.9 }, ctx);
+    expect(fired.triggeredAction).toEqual({ type: 'ASK_AI', mode: 'explain' });
+
+    engine.reset();
+    expect(engine.getState()).toBe('IDLE');
+  });
 });

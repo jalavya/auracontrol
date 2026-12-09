@@ -9,7 +9,7 @@ import {
   MAX_CARD_SUMMARY_LENGTH,
   MAX_NOTE_BODY_LENGTH,
 } from '../src/lib/agentSchema';
-import { DEMO_SCENARIOS } from '../src/lib/sampleWorkspaces';
+import { DEMO_SCENARIOS, matchDemoResponse } from '../src/lib/sampleWorkspaces';
 import {
   CardSchema,
   MAX_OPEN_CARDS,
@@ -195,5 +195,16 @@ describe('schemas and agentSchema', () => {
         recentTurns: [],
       }).success,
     ).toBe(false);
+  });
+
+  it('matches Demo Mode scenarios by keyword and falls back to structured note & checklist', () => {
+    expect(matchDemoResponse('help me study for my exam').say).toMatch(/Active Recall/i);
+    expect(matchDemoResponse('fix a leaking sink faucet').say).toMatch(/faucet/i);
+    expect(matchDemoResponse('cook garlic pasta recipe').say).toMatch(/Garlic-Herb Pasta/i);
+
+    const generic = matchDemoResponse('organize my garage toolbox');
+    expect(AgentResponseSchema.safeParse(generic).success).toBe(true);
+    expect(generic.actions).toHaveLength(2);
+    expect(generic.actions[0]?.op).toBe('create_note');
   });
 });

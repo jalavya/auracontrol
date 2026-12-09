@@ -82,5 +82,17 @@ describe('handGeometry', () => {
     // Null hand resets cleanly
     const lost = tracker.update(null, vp);
     expect(lost.pointer).toBeNull();
+    expect(tracker.isPinching()).toBe(false);
+
+    // Zero hand span -> computePinchRatio returns null
+    expect(computePinchRatio(makeHandLandmarks(0.05, 0))).toBeNull();
+
+    // Hand lost while actively pinching reports justOpened = true
+    tracker.update(makeHandLandmarks(0.02, 0.2), vp);
+    tracker.update(makeHandLandmarks(0.02, 0.2), vp);
+    expect(tracker.isPinching()).toBe(true);
+    const lostMidPinch = tracker.update(makeHandLandmarks(0.02, 0), vp);
+    expect(lostMidPinch.isPinching).toBe(false);
+    expect(lostMidPinch.justOpened).toBe(true);
   });
 });

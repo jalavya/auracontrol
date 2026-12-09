@@ -215,7 +215,7 @@ describe('API handlers (/api/agent, /api/health)', () => {
     expect(await failRes.text()).not.toContain('INTERNAL_KEY_XYZ_ERROR');
   });
 
-  it('handles frontend apiClient success, error status, and cancellation', async () => {
+  it('handles frontend apiClient success, error status, timeout, malformed JSON, and cancellation', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
     fetchSpy.mockResolvedValueOnce(
@@ -236,12 +236,134 @@ describe('API handlers (/api/agent, /api/health)', () => {
     const health = await fetchApiHealth();
     expect(health.ok).toBe(true);
 
+    // 429 and 502 error mapping
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Too fast' }), { status: 429 }),
+    );
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
+      status: 429,
+      message: expect.stringMatching(/rate limit/i),
+    });
+
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Down' }), { status: 502 }),
+    );
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
+      status: 502,
+      message: expect.stringMatching(/Demo Mode/i),
+    });
+
+    // Server error JSON with custom message (400) and unreadable 200 JSON
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({ error: 'Bad fields' }), { status: 400 }),
+    );
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
+      status: 400,
+      message: 'Bad fields',
+    });
+
+    fetchSpy.mockResolvedValueOnce(new Response('not json', { status: 200 }));
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
+      message: expect.stringMatching(/unreadable/i),
+    });
+
+    // Invalid schema on 200
+    fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ unexpected: true }), { status: 200 }));
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
+      message: expect.stringMatching(/schema/i),
+    });
+
+    // Network failure
+    fetchSpy.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST)).rejects.toMatchObject({
+      message: expect.stringMatching(/Network error/i),
+    });
+
+    // Client timeout branch
+    fetchSpy.mockImplementationOnce(
+      (_url, init) =>
+        new Promise((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        }),
+    );
+    await expect(sendAgentMessage(VALID_AGENT_REQUEST, { timeoutMs: 10 })).rejects.toMatchObject({
+      isTimeout: true,
+    });
+
+    // Caller cancel
     const controller = new AbortController();
     controller.abort();
-    await expect(
-      sendAgentMessage(VALID_AGENT_REQUEST, { signal: controller.signal }),
-    ).rejects.toBeInstanceOf(ApiClientError);
+    const cancelPromise = sendAgentMessage(VALID_AGENT_REQUEST, { signal: controller.signal });
+    await expect(cancelPromise).rejects.toBeInstanceOf(ApiClientError);
+    await expect(cancelPromise).rejects.toMatchObject({ isCancelled: true });
 
     fetchSpy.mockRestore();
+  });
+
+  it('covers missing Gemini config, malformed JSON, GET origin rejection, markdown fences, and bucket pruning', async () => {
+    // Missing Gemini env -> 502
+    const unconfiguredHandler = createAgentHandler({
+      env: {},
+      rateLimiter: createInMemoryRateLimiter(),
+    });
+    expect(
+      (await unconfiguredHandler(postRequest('http://localhost/api/agent', VALID_AGENT_REQUEST))).status,
+    ).toBe(502);
+
+    // Malformed JSON body -> 400
+    const configuredHandler = createAgentHandler({
+      geminiService: createGeminiService({
+        client: {
+          generateJson: vi
+            .fn<GeminiClient['generateJson']>()
+            .mockResolvedValueOnce(`\`\`\`json\n${JSON.stringify(VALID_AGENT_RESPONSE)}\n\`\`\``),
+        },
+        model: 'gemini-3.8-flash',
+      }),
+      rateLimiter: createInMemoryRateLimiter(),
+    });
+    expect(
+      (await configuredHandler(postRequest('http://localhost/api/agent', '{bad json'))).status,
+    ).toBe(400);
+
+    // Code-fenced response parses cleanly
+    const fencedRes = await configuredHandler(
+      postRequest('http://localhost/api/agent', VALID_AGENT_REQUEST),
+    );
+    expect(fencedRes.status).toBe(200);
+
+    // GET /api/health rejects mismatched Origin when APP_ORIGIN is set
+    const healthHandler = createHealthHandler({
+      env: { APP_ORIGIN: 'https://app.example' },
+      rateLimiter: createInMemoryRateLimiter(),
+    });
+    const badHealth = await healthHandler(
+      new Request('http://localhost/api/health', {
+        method: 'GET',
+        headers: { Origin: 'https://evil.example' },
+      }),
+    );
+    expect(badHealth.status).toBe(403);
+
+    // Rate limiter prunes stale day/window buckets when pruneThreshold is reached
+    const limiter = createInMemoryRateLimiter({
+      burstWindowMs: 1000,
+      burstLimit: 2,
+      dailyLimit: 5,
+      pruneThreshold: 2,
+    });
+    const day1 = Date.UTC(2026, 0, 1, 12, 0, 0);
+    expect(limiter.checkAndConsume('stale-a', day1).allowed).toBe(true);
+    expect(limiter.checkAndConsume('stale-b', day1).allowed).toBe(true);
+
+    const day2 = Date.UTC(2026, 0, 2, 12, 0, 0);
+    expect(limiter.checkAndConsume('fresh-c', day2).allowed).toBe(true);
+    // Burst Retry-After branch
+    expect(limiter.checkAndConsume('fresh-c', day2 + 10).allowed).toBe(true);
+    const blockedBurst = limiter.checkAndConsume('fresh-c', day2 + 20);
+    expect(blockedBurst.allowed).toBe(false);
+    expect(blockedBurst.retryAfterSeconds).toBeGreaterThanOrEqual(1);
   });
 });

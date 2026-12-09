@@ -262,4 +262,58 @@ describe('cardStore reducer, layout clamping, cap of 8, and v2 persistence', () 
     expect(stored.persisted.version).toBe(2);
     expect(stored.persisted.cards).toHaveLength(1);
   });
+
+  it('debounces MOVE_CARD persistence writes and flushes on unmount/pagehide', () => {
+    function MoveHarness() {
+      const { state, dispatchAction } = useWorkspace();
+      return React.createElement(
+        'div',
+        null,
+        React.createElement('span', { 'data-testid': 'card-x' }, String(state.cards[0]?.layout.x ?? 0)),
+        React.createElement(
+          'button',
+          {
+            type: 'button',
+            onClick: () => {
+              dispatchAction({ type: 'CREATE_CARD', card: makeNoteCard('m1', 'Movable') }, 'touch');
+            },
+          },
+          'Create',
+        ),
+        React.createElement(
+          'button',
+          {
+            type: 'button',
+            onClick: () => {
+              dispatchAction({ type: 'MOVE_CARD', id: 'm1', x: 0.45, y: 0.35 }, 'touch');
+            },
+          },
+          'Move',
+        ),
+      );
+    }
+
+    const { unmount } = render(
+      React.createElement(WorkspaceProvider, {
+        initialStorage: window.localStorage,
+        children: React.createElement(MoveHarness),
+      }),
+    );
+
+    act(() => {
+      screen.getByRole('button', { name: 'Create' }).click();
+    });
+    const afterCreate = loadPersistedState(window.localStorage);
+    expect(afterCreate.persisted.cards[0]?.layout.x).toBeCloseTo(0.1, 2);
+
+    // MOVE_CARD is debounced rather than writing synchronously on every frame
+    act(() => {
+      screen.getByRole('button', { name: 'Move' }).click();
+    });
+    expect(loadPersistedState(window.localStorage).persisted.cards[0]?.layout.x).toBeCloseTo(0.1, 2);
+
+    // Unmount flushes pending debounced write cleanly
+    unmount();
+    expect(loadPersistedState(window.localStorage).persisted.cards[0]?.layout.x).toBeCloseTo(0.45, 2);
+  });
 });
