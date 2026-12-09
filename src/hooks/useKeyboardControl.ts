@@ -1,5 +1,21 @@
 import { useEffect } from 'react';
-import type { ActionDispatcher } from '../lib/actions';
+import type { Action, ActionDispatcher } from '../lib/actions';
+
+const SINGLE_KEY_ACTIONS: Readonly<Record<string, Action>> = {
+  '1': { type: 'LISTEN_TOGGLE' },
+  '2': { type: 'NEXT' },
+  '3': { type: 'ASK_AI', mode: 'explain' },
+  '4': { type: 'DONE' },
+  '5': { type: 'UNDO' },
+  p: { type: 'PREV' },
+  r: { type: 'READ' },
+  l: { type: 'LOCK_TOGGLE' },
+};
+
+const ARROW_KEY_ACTIONS: Readonly<Record<string, Action>> = {
+  ArrowRight: { type: 'NEXT' },
+  ArrowLeft: { type: 'PREV' },
+};
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -50,15 +66,10 @@ export function useKeyboardControl({
         return;
       }
 
-      if (event.key === 'ArrowRight') {
+      const arrowAction = ARROW_KEY_ACTIONS[event.key];
+      if (arrowAction) {
         event.preventDefault();
-        dispatchAction({ type: 'NEXT' }, 'keyboard');
-        return;
-      }
-
-      if (event.key === 'ArrowLeft') {
-        event.preventDefault();
-        dispatchAction({ type: 'PREV' }, 'keyboard');
+        dispatchAction(arrowAction, 'keyboard');
         return;
       }
 
@@ -66,42 +77,10 @@ export function useKeyboardControl({
         return;
       }
 
-      const key = event.key.toLowerCase();
-      switch (key) {
-        case '1':
-          event.preventDefault();
-          dispatchAction({ type: 'LISTEN_TOGGLE' }, 'keyboard');
-          break;
-        case '2':
-          event.preventDefault();
-          dispatchAction({ type: 'NEXT' }, 'keyboard');
-          break;
-        case '3':
-          event.preventDefault();
-          dispatchAction({ type: 'ASK_AI', mode: 'explain' }, 'keyboard');
-          break;
-        case '4':
-          event.preventDefault();
-          dispatchAction({ type: 'DONE' }, 'keyboard');
-          break;
-        case '5':
-          event.preventDefault();
-          dispatchAction({ type: 'UNDO' }, 'keyboard');
-          break;
-        case 'p':
-          event.preventDefault();
-          dispatchAction({ type: 'PREV' }, 'keyboard');
-          break;
-        case 'r':
-          event.preventDefault();
-          dispatchAction({ type: 'READ' }, 'keyboard');
-          break;
-        case 'l':
-          event.preventDefault();
-          dispatchAction({ type: 'LOCK_TOGGLE' }, 'keyboard');
-          break;
-        default:
-          break;
+      const shortcutAction = SINGLE_KEY_ACTIONS[event.key.toLowerCase()];
+      if (shortcutAction) {
+        event.preventDefault();
+        dispatchAction(shortcutAction, 'keyboard');
       }
     };
 

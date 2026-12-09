@@ -1,21 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
-import {
-  Camera,
-  CameraOff,
-  Contrast,
-  Hand,
-  LayoutGrid,
-  Menu,
-  Mic,
-  Palette,
-  Settings,
-  Sparkles,
-} from 'lucide-react';
 import { AskAiDialog } from './components/AskAiDialog';
 import { BottomDock } from './components/BottomDock';
 import { CameraConsentDialog } from './components/CameraConsentDialog';
 import { FloatingCard } from './components/FloatingCard';
+import { HandOverlay } from './components/HandOverlay';
 import { SettingsModal } from './components/SettingsModal';
+import { TopHud } from './components/TopHud';
 import { useGestureLoop } from './hooks/useGestureLoop';
 import { useKeyboardControl } from './hooks/useKeyboardControl';
 import { useSpeech } from './hooks/useSpeech';
@@ -26,6 +16,12 @@ import {
   useWorkspace,
   WorkspaceProvider,
 } from './store/workspaceStore';
+
+const ANNOUNCEMENT_DEBOUNCE_MS = 150;
+const HEALTH_TIMEOUT_MS = 5000;
+const VOICE_SEND_COUNTDOWN_MS = 1500;
+const AGENT_CONTEXT_CARD_LIMIT = 8;
+const AGENT_CONTEXT_TURN_LIMIT = 6;
 
 function useResolvedTheme(preference: 'light' | 'dark' | 'system'): 'light' | 'dark' {
   const [systemDark, setSystemDark] = useState<boolean>(() => {
@@ -55,7 +51,7 @@ function useResolvedTheme(preference: 'light' | 'dark' | 'system'): 'light' | 'd
   return preference;
 }
 
-function useDebouncedAnnouncement(value: string, delayMs = 150): string {
+function useDebouncedAnnouncement(value: string, delayMs = ANNOUNCEMENT_DEBOUNCE_MS): string {
   const [debounced, setDebounced] = useState(value);
 
   useEffect(() => {
@@ -75,7 +71,11 @@ function AuraControlShell(): ReactElement {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const agentAbortRef = useRef<AbortController | null>(null);
+  const activeAgentRequestIdRef = useRef(0);
   const voiceTimerRef = useRef<number | null>(null);
+
+  const stateSnapshotRef = useRef(state);
+  stateSnapshotRef.current = state;
 
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [hudMenuOpen, setHudMenuOpen] = useState(false);
@@ -102,7 +102,7 @@ function AuraControlShell(): ReactElement {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetchApiHealth({ signal: controller.signal, timeoutMs: 5000 })
+    fetchApiHealth({ signal: controller.signal, timeoutMs: HEALTH_TIMEOUT_MS })
       .then((health) => {
         dispatchSystem({
           type: 'SET_DEMO_MODE',
@@ -123,48 +123,54 @@ function AuraControlShell(): ReactElement {
       if (!trimmed) return;
 
       agentAbortRef.current?.abort();
-      const controller = new AbortController();
-      agentAbortRef.current = controller;
-      setAgentLoading(true);
-      setAgentError(null);
+      const requestId = activeAgentRequestIdRef.current + 1;
+      activeAgentRequestIdRef.current = requestId;
+
+      const snapshot = stateSnapshotRef.current;
       dispatchAction({ type: 'SUBMIT_MESSAGE', message: trimmed }, 'system');
 
-      if (state.isDemoMode) {
+      if (snapshot.isDemoMode) {
         const demo = matchDemoResponse(trimmed);
         dispatchAction(
           { type: 'APPLY_AGENT_OPERATIONS', say: demo.say, operations: demo.actions },
           'agent',
         );
+        setAgentError(null);
         setAgentLoading(false);
         return;
       }
+
+      const controller = new AbortController();
+      agentAbortRef.current = controller;
+      setAgentLoading(true);
+      setAgentError(null);
 
       try {
         const reply = await sendAgentMessage(
           {
             message: trimmed,
-            lang: state.language,
+            lang: snapshot.language,
             context: {
-              cards: state.cards.slice(0, 8).map((c) => ({
+              cards: snapshot.cards.slice(0, AGENT_CONTEXT_CARD_LIMIT).map((c) => ({
                 id: c.id,
                 type: c.type,
                 title: c.title,
                 summary: summarizeCardForAgent(c),
               })),
-              focusedId: state.focusedCardId,
-              recentTurns: state.recentTurns.slice(-6),
+              focusedId: snapshot.focusedCardId,
+              recentTurns: snapshot.recentTurns.slice(-AGENT_CONTEXT_TURN_LIMIT),
             },
           },
           { signal: controller.signal },
         );
+        if (requestId !== activeAgentRequestIdRef.current) return;
         dispatchAction(
           { type: 'APPLY_AGENT_OPERATIONS', say: reply.say, operations: reply.actions },
           'agent',
         );
       } catch (err) {
-        if (err instanceof ApiClientError && err.isCancelled) {
-          return;
-        }
+        if (requestId !== activeAgentRequestIdRef.current) return;
+        if (err instanceof ApiClientError && err.isCancelled) return;
         const fallback = matchDemoResponse(trimmed);
         dispatchSystem({ type: 'SET_DEMO_MODE', isDemoMode: true });
         setAgentError(
@@ -177,18 +183,13 @@ function AuraControlShell(): ReactElement {
           'agent',
         );
       } finally {
-        setAgentLoading(false);
+        if (requestId === activeAgentRequestIdRef.current) {
+          agentAbortRef.current = null;
+          setAgentLoading(false);
+        }
       }
     },
-    [
-      state.isDemoMode,
-      state.language,
-      state.cards,
-      state.focusedCardId,
-      state.recentTurns,
-      dispatchAction,
-      dispatchSystem,
-    ],
+    [dispatchAction, dispatchSystem],
   );
 
   const cancelVoiceCountdown = useCallback(() => {
@@ -202,6 +203,7 @@ function AuraControlShell(): ReactElement {
   useEffect(() => {
     return () => {
       cancelVoiceCountdown();
+      activeAgentRequestIdRef.current += 1;
       agentAbortRef.current?.abort();
     };
   }, [cancelVoiceCountdown]);
@@ -214,7 +216,7 @@ function AuraControlShell(): ReactElement {
         voiceTimerRef.current = null;
         setPendingVoiceText(null);
         void sendToAgent(transcript);
-      }, 1500);
+      }, VOICE_SEND_COUNTDOWN_MS);
     },
     [cancelVoiceCountdown, sendToAgent],
   );
@@ -222,6 +224,20 @@ function AuraControlShell(): ReactElement {
   const handleListeningChange = useCallback(
     (listening: boolean, announcement?: string) => {
       dispatchSystem({ type: 'SET_LISTENING', listening, announcement });
+    },
+    [dispatchSystem],
+  );
+
+  const handleAnnounce = useCallback(
+    (message: string) => {
+      dispatchSystem({ type: 'ANNOUNCE', message });
+    },
+    [dispatchSystem],
+  );
+
+  const handleSetMoveMode = useCallback(
+    (cardId: string | null) => {
+      dispatchSystem({ type: 'SET_MOVE_MODE', cardId });
     },
     [dispatchSystem],
   );
@@ -234,47 +250,56 @@ function AuraControlShell(): ReactElement {
     onAgentTranscript: handleAgentTranscript,
   });
 
-  const { hud, isSupported: cameraSupported, startCamera, stopCamera, clearError: clearCameraError } =
-    useGestureLoop({
-      videoRef,
-      canvasRef,
-      locked: state.locked,
-      isConfirmationOpen: state.pendingAskAi !== null,
-      showHandLines: state.preferences.showHandLines,
-      reducedMotion: state.preferences.reducedMotion,
-      dispatchAction,
-      onAnnounce: (message) => {
-        dispatchSystem({ type: 'ANNOUNCE', message });
-      },
-    });
+  const {
+    hud,
+    viewportSize,
+    isSupported: cameraSupported,
+    startCamera,
+    stopCamera,
+    clearError: clearCameraError,
+  } = useGestureLoop({
+    videoRef,
+    canvasRef,
+    locked: state.locked,
+    isConfirmationOpen: state.pendingAskAi !== null,
+    showHandLines: state.preferences.showHandLines,
+    reducedMotion: state.preferences.reducedMotion,
+    dispatchAction,
+    onAnnounce: handleAnnounce,
+  });
 
   const cameraRunning =
     hud.status === 'active' || hud.status === 'initializing' || hud.status === 'paused';
 
-  const handleCameraButtonClick = (): void => {
+  const handleCameraButtonClick = useCallback(() => {
     if (cameraRunning) {
       stopCamera();
       return;
     }
-    if (state.hasConsented) {
+    if (stateSnapshotRef.current.hasConsented) {
       void startCamera();
     } else {
       setCameraConsentOpen(true);
     }
-  };
+  }, [cameraRunning, startCamera, stopCamera]);
 
-  const handleCancelAskAi = useCallback(() => {
+  const handleCancelRequest = useCallback(() => {
+    activeAgentRequestIdRef.current += 1;
     agentAbortRef.current?.abort();
     agentAbortRef.current = null;
     setAgentLoading(false);
+  }, []);
+
+  const handleCancelAskAi = useCallback(() => {
+    handleCancelRequest();
     setAgentError(null);
     dispatchAction({ type: 'CANCEL' }, 'system');
-  }, [dispatchAction]);
+  }, [dispatchAction, handleCancelRequest]);
 
   const handleConfirmAskAi = useCallback(
     (question?: string) => {
-      const target =
-        state.cards.find((c) => c.id === state.pendingAskAi?.cardId) ?? focusedCard;
+      const snap = stateSnapshotRef.current;
+      const target = snap.cards.find((c) => c.id === snap.pendingAskAi?.cardId) ?? focusedCard;
       const prompt =
         question ??
         (target
@@ -282,7 +307,7 @@ function AuraControlShell(): ReactElement {
           : 'Help me plan my next everyday task.');
       void sendToAgent(prompt);
     },
-    [state.cards, state.pendingAskAi?.cardId, focusedCard, sendToAgent],
+    [focusedCard, sendToAgent],
   );
 
   const handleEscape = useCallback(() => {
@@ -330,37 +355,48 @@ function AuraControlShell(): ReactElement {
     onEscape: handleEscape,
   });
 
-  const handleRunDemoScenario = (scenarioId: DemoScenarioId): void => {
-    const scenario = DEMO_SCENARIOS.find((d) => d.id === scenarioId);
-    if (!scenario) return;
-    dispatchAction({ type: 'SUBMIT_MESSAGE', message: scenario.prompt }, 'touch');
-    dispatchAction(
-      {
-        type: 'APPLY_AGENT_OPERATIONS',
-        say: scenario.response.say,
-        operations: scenario.response.actions,
-      },
-      'agent',
-    );
-  };
+  const handleSendMessage = useCallback(
+    (msg: string) => {
+      void sendToAgent(msg);
+    },
+    [sendToAgent],
+  );
 
-  const palmClamped = hud.palmPosition
-    ? {
-        x: Math.min(Math.max(70, hud.palmPosition.x), (typeof window !== 'undefined' ? window.innerWidth : 1280) - 90),
-        y: Math.min(Math.max(80, hud.palmPosition.y), (typeof window !== 'undefined' ? window.innerHeight : 720) - 160),
-      }
-    : null;
+  const handleRunDemoScenario = useCallback(
+    (scenarioId: DemoScenarioId) => {
+      const scenario = DEMO_SCENARIOS.find((d) => d.id === scenarioId);
+      if (!scenario) return;
+      dispatchAction({ type: 'SUBMIT_MESSAGE', message: scenario.prompt }, 'touch');
+      dispatchAction(
+        {
+          type: 'APPLY_AGENT_OPERATIONS',
+          say: scenario.response.say,
+          operations: scenario.response.actions,
+        },
+        'agent',
+      );
+    },
+    [dispatchAction],
+  );
 
-  const holdRadius = 14;
-  const holdCircumference = 2 * Math.PI * holdRadius;
-  const holdOffset = holdCircumference * (1 - Math.min(1, Math.max(0, hud.holdProgress)));
-
-  const cycleTheme = (): void => {
+  const cycleTheme = useCallback(() => {
     const order = ['system', 'light', 'dark'] as const;
-    const idx = order.indexOf(state.preferences.theme);
+    const idx = order.indexOf(stateSnapshotRef.current.preferences.theme);
     const next = order[(idx + 1) % order.length] ?? 'system';
     dispatchSystem({ type: 'UPDATE_PREFERENCES', patch: { theme: next } });
-  };
+  }, [dispatchSystem]);
+
+  const handleToggleHudMenu = useCallback(() => {
+    setHudMenuOpen((prev) => !prev);
+  }, []);
+
+  const handleCloseHudMenu = useCallback(() => {
+    setHudMenuOpen(false);
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    setSettingsOpen(true);
+  }, []);
 
   return (
     <div className="relative min-h-screen overflow-hidden">
@@ -371,73 +407,17 @@ function AuraControlShell(): ReactElement {
         Skip to controls
       </a>
 
-      {/* Layer 1: Camera backdrop / dark gradient fallback */}
-      <div
-        aria-hidden="true"
-        className="fixed inset-0 z-0 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950"
-      >
-        <video
-          ref={videoRef}
-          playsInline
-          muted
-          autoPlay
-          aria-hidden="true"
-          className={`h-full w-full object-cover -scale-x-100 ${cameraRunning ? 'opacity-100' : 'opacity-0'}`}
-        />
-        {cameraRunning ? <div className="fixed inset-0 bg-slate-950/35 pointer-events-none" /> : null}
-      </div>
-
-      {/* Layer 2: Hand canvas + DOM gesture ring & pinch cursor */}
-      <canvas
-        ref={canvasRef}
-        aria-hidden="true"
-        className="fixed inset-0 z-10 h-full w-full pointer-events-none"
+      <HandOverlay
+        videoRef={videoRef}
+        canvasRef={canvasRef}
+        cameraRunning={cameraRunning}
+        isPinching={hud.isPinching}
+        cursorPosition={hud.cursorPosition}
+        gestureLabel={hud.gestureLabel}
+        holdProgress={hud.holdProgress}
+        palmPosition={hud.palmPosition}
+        viewportSize={viewportSize}
       />
-
-      {hud.isPinching && hud.cursorPosition ? (
-        <div
-          aria-hidden="true"
-          style={{
-            left: `${String(hud.cursorPosition.x)}px`,
-            top: `${String(hud.cursorPosition.y)}px`,
-          }}
-          className="fixed z-25 -translate-x-1/2 -translate-y-1/2 h-5 w-5 rounded-full border-2 border-white bg-sky-400 shadow-lg pointer-events-none"
-        />
-      ) : null}
-
-      {hud.gestureLabel && palmClamped ? (
-        <div
-          aria-hidden="true"
-          style={{
-            left: `${String(palmClamped.x)}px`,
-            top: `${String(palmClamped.y)}px`,
-          }}
-          className="fixed z-25 -translate-x-1/2 -translate-y-1/2 aura-card-glass rounded-full px-3 py-1.5 flex items-center gap-2 shadow-lg pointer-events-none"
-        >
-          <svg className="h-8 w-8 -rotate-90" viewBox="0 0 36 36">
-            <circle
-              cx="18"
-              cy="18"
-              r={holdRadius}
-              fill="none"
-              stroke="currentColor"
-              strokeOpacity="0.25"
-              strokeWidth="3"
-            />
-            <circle
-              cx="18"
-              cy="18"
-              r={holdRadius}
-              fill="none"
-              stroke="var(--accent-primary)"
-              strokeWidth="3"
-              strokeDasharray={holdCircumference}
-              strokeDashoffset={holdOffset}
-            />
-          </svg>
-          <span className="text-xs font-bold">{hud.gestureLabel.replace('_', ' ')}</span>
-        </div>
-      ) : null}
 
       {/* Main focus region ordered: Dock -> Cards */}
       <main id="main-content" tabIndex={-1} className="relative z-20 min-h-screen">
@@ -496,13 +476,8 @@ function AuraControlShell(): ReactElement {
           hasAnyCard={state.cards.length > 0}
           singleKeyShortcuts={state.preferences.singleKeyShortcuts}
           dispatchAction={dispatchAction}
-          onSendMessage={(msg) => {
-            void sendToAgent(msg);
-          }}
-          onCancelRequest={() => {
-            agentAbortRef.current?.abort();
-            setAgentLoading(false);
-          }}
+          onSendMessage={handleSendMessage}
+          onCancelRequest={handleCancelRequest}
           onCancelVoiceSend={cancelVoiceCountdown}
           onClearSpeechError={speech.clearError}
           onRunDemoScenario={handleRunDemoScenario}
@@ -528,12 +503,8 @@ function AuraControlShell(): ReactElement {
                 locked={state.locked}
                 focusTrigger={state.focusRequestCounter}
                 dispatchAction={dispatchAction}
-                onSetMoveMode={(cardId) => {
-                  dispatchSystem({ type: 'SET_MOVE_MODE', cardId });
-                }}
-                onAnnounce={(message) => {
-                  dispatchSystem({ type: 'ANNOUNCE', message });
-                }}
+                onSetMoveMode={handleSetMoveMode}
+                onAnnounce={handleAnnounce}
               />
             ))
           )}
@@ -544,163 +515,23 @@ function AuraControlShell(): ReactElement {
         </div>
       </main>
 
-      {/* Layer 4: Top-left status chips & Top-right menu */}
-      <header className="fixed top-0 inset-x-0 z-30 px-3 sm:px-6 pt-3 pointer-events-none flex flex-wrap items-start justify-between gap-2">
-        <div className="aura-card-glass rounded-2xl px-3 py-2 shadow-lg flex flex-wrap items-center gap-2 pointer-events-auto">
-          <h1 className="text-sm font-bold tracking-tight pr-1">AuraControl</h1>
-
-          <button
-            type="button"
-            disabled={!cameraSupported}
-            onClick={handleCameraButtonClick}
-            className={`min-h-11 inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-50 ${
-              cameraRunning ? 'aura-btn-primary' : 'aura-btn-secondary'
-            }`}
-          >
-            {cameraRunning ? (
-              <>
-                <CameraOff className="h-4 w-4" aria-hidden="true" />
-                <span>Camera Off</span>
-              </>
-            ) : (
-              <>
-                <Camera className="h-4 w-4" aria-hidden="true" />
-                <span>{cameraSupported ? 'Enable Camera' : 'No Camera'}</span>
-              </>
-            )}
-          </button>
-
-          <span
-            className="rounded-full px-2.5 py-1 text-xs font-semibold inline-flex items-center gap-1"
-            style={{
-              backgroundColor: cameraRunning ? 'var(--status-success-bg)' : 'var(--bg-subtle)',
-              color: cameraRunning ? 'var(--status-success-text)' : 'var(--text-primary)',
-            }}
-          >
-            <span className="h-2 w-2 rounded-full bg-current" aria-hidden="true" />
-            {hud.status === 'active'
-              ? `Cam (${hud.delegate ?? 'Local'})`
-              : hud.status === 'initializing'
-                ? 'Cam Starting'
-                : hud.status === 'paused'
-                  ? 'Cam Paused'
-                  : 'Cam Off'}
-          </span>
-
-          <span
-            className="rounded-full px-2.5 py-1 text-xs font-semibold inline-flex items-center gap-1"
-            style={{
-              backgroundColor: state.isListening ? 'var(--status-success-bg)' : 'var(--bg-subtle)',
-              color: state.isListening ? 'var(--status-success-text)' : 'var(--text-primary)',
-            }}
-          >
-            <Mic className="h-3.5 w-3.5" aria-hidden="true" />
-            {state.isListening ? 'Mic On' : 'Mic Off'}
-          </span>
-
-          <span
-            className="rounded-full px-2.5 py-1 text-xs font-semibold inline-flex items-center gap-1"
-            style={{
-              backgroundColor: state.isDemoMode ? 'var(--status-warn-bg)' : 'var(--status-success-bg)',
-              color: state.isDemoMode ? 'var(--status-warn-text)' : 'var(--status-success-text)',
-            }}
-          >
-            <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-            {state.isDemoMode ? 'AI: Demo Mode' : 'AI: Gemini'}
-          </span>
-        </div>
-
-        <div className="relative pointer-events-auto flex items-center gap-2">
-          <button
-            type="button"
-            aria-expanded={hudMenuOpen}
-            aria-label="Workspace menu"
-            onClick={() => {
-              setHudMenuOpen((prev) => !prev);
-            }}
-            className="aura-card-glass min-h-11 inline-flex items-center gap-1.5 rounded-2xl px-3.5 py-2 text-xs font-semibold shadow-lg cursor-pointer"
-          >
-            <Menu className="h-4 w-4" aria-hidden="true" />
-            <span>Menu</span>
-          </button>
-
-          {hudMenuOpen ? (
-            <div
-              role="menu"
-              aria-label="HUD settings menu"
-              className="aura-surface absolute right-0 top-13 w-52 rounded-2xl p-2 shadow-2xl space-y-1"
-            >
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setHudMenuOpen(false);
-                  setSettingsOpen(true);
-                }}
-                className="aura-btn-secondary min-h-11 w-full inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
-              >
-                <Settings className="h-4 w-4" aria-hidden="true" />
-                <span>Settings</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={cycleTheme}
-                className="aura-btn-secondary min-h-11 w-full inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
-              >
-                <Palette className="h-4 w-4" aria-hidden="true" />
-                <span>Theme: {state.preferences.theme}</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={state.preferences.highContrast}
-                onClick={() => {
-                  dispatchSystem({
-                    type: 'UPDATE_PREFERENCES',
-                    patch: { highContrast: !state.preferences.highContrast },
-                  });
-                }}
-                className="aura-btn-secondary min-h-11 w-full inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
-              >
-                <Contrast className="h-4 w-4" aria-hidden="true" />
-                <span>High Contrast: {state.preferences.highContrast ? 'On' : 'Off'}</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={state.preferences.showHandLines}
-                onClick={() => {
-                  dispatchSystem({
-                    type: 'UPDATE_PREFERENCES',
-                    patch: { showHandLines: !state.preferences.showHandLines },
-                  });
-                }}
-                className="aura-btn-secondary min-h-11 w-full inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
-              >
-                <Hand className="h-4 w-4" aria-hidden="true" />
-                <span>Hand Lines: {state.preferences.showHandLines ? 'On' : 'Off'}</span>
-              </button>
-
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  dispatchAction({ type: 'RESET_LAYOUT' }, 'touch');
-                  setHudMenuOpen(false);
-                }}
-                className="aura-btn-secondary min-h-11 w-full inline-flex items-center gap-2 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer"
-              >
-                <LayoutGrid className="h-4 w-4" aria-hidden="true" />
-                <span>Reset Layout</span>
-              </button>
-            </div>
-          ) : null}
-        </div>
-      </header>
+      <TopHud
+        cameraSupported={cameraSupported}
+        cameraRunning={cameraRunning}
+        cameraStatus={hud.status}
+        delegate={hud.delegate}
+        isListening={state.isListening}
+        isDemoMode={state.isDemoMode}
+        hudMenuOpen={hudMenuOpen}
+        preferences={state.preferences}
+        onCameraButtonClick={handleCameraButtonClick}
+        onToggleHudMenu={handleToggleHudMenu}
+        onCloseHudMenu={handleCloseHudMenu}
+        onOpenSettings={handleOpenSettings}
+        onCycleTheme={cycleTheme}
+        dispatchSystem={dispatchSystem}
+        dispatchAction={dispatchAction}
+      />
 
       <CameraConsentDialog
         isOpen={cameraConsentOpen}

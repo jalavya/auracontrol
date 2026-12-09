@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ReactElement } from 'react';
+import { useRef, type ReactElement } from 'react';
 import { Camera, ShieldCheck, X } from 'lucide-react';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 
 export interface CameraConsentDialogProps {
   isOpen: boolean;
@@ -15,42 +16,12 @@ export function CameraConsentDialog({
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const allowRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      allowRef.current?.focus();
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onCancel();
-        return;
-      }
-      if (event.key === 'Tab' && dialogRef.current) {
-        const focusable = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>('button:not(:disabled)'),
-        );
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (!first || !last) return;
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [isOpen, onCancel]);
+  useDialogFocusTrap({
+    isOpen,
+    dialogRef,
+    initialFocusRef: allowRef,
+    onEscape: onCancel,
+  });
 
   if (!isOpen) return null;
 

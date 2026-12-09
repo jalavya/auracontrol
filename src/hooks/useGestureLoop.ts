@@ -1,19 +1,16 @@
+/**
+ * Camera + MediaPipe gesture loop hook.
+ * Runs a single rAF loop (~30 FPS ceiling), keeps per-frame landmark/engine/pinch state in refs,
+ * caches viewport dimensions on resize, pauses when document.hidden, and stops all media tracks
+ * on disable, unmount, or pagehide.
+ */
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import type { DrawingUtils, NormalizedLandmark } from '@mediapipe/tasks-vision';
 import type { ActionDispatcher } from '../lib/actions';
-import {
-  GestureEngine,
-  type GestureEngineState,
-} from '../lib/gestureEngine';
-import {
-  landmarkToViewport,
-  PinchTracker,
-  type ViewportPoint,
-} from '../lib/handGeometry';
-import {
-  createVisionRecognizer,
-  type VisionRecognizerHandle,
-} from '../lib/visionClient';
+import { GestureEngine, type GestureEngineState } from '../lib/gestureEngine';
+import { landmarkToViewport, PinchTracker, type ViewportPoint } from '../lib/handGeometry';
+import { clearOverlayCanvas, createLandmarkBuffer, renderMappedHandCanvas } from '../lib/handRenderer';
+import { createVisionRecognizer, type VisionRecognizerHandle } from '../lib/visionClient';
 
 type CameraStatus = 'off' | 'initializing' | 'active' | 'paused' | 'error';
 
@@ -43,6 +40,7 @@ export interface UseGestureLoopOptions {
 
 export interface UseGestureLoopResult {
   hud: GestureHudSnapshot;
+  viewportSize: { width: number; height: number };
   isSupported: boolean;
   startCamera: () => Promise<void>;
   stopCamera: () => void;
@@ -50,7 +48,59 @@ export interface UseGestureLoopResult {
 }
 
 const TARGET_FRAME_INTERVAL_MS = 33; // ~30 FPS ceiling
-const MAX_CANVAS_DPR = 1.5;
+const MIN_VIDEO_HAVE_CURRENT_DATA = 2;
+const DEFAULT_VIEWPORT_WIDTH_PX = 1280;
+const DEFAULT_VIEWPORT_HEIGHT_PX = 720;
+const IDEAL_CAMERA_FPS = 30;
+const HOLD_QUANTIZATION_STEPS = 20;
+const PALM_JITTER_THRESHOLD_PX = 12;
+const CURSOR_JITTER_THRESHOLD_PX = 4;
+const MIDDLE_MCP_LANDMARK_INDEX = 9;
+
+function createHudSnapshot(overrides: Partial<GestureHudSnapshot> = {}): GestureHudSnapshot {
+  return {
+    status: 'off',
+    delegate: null,
+    engineState: 'IDLE',
+    gestureLabel: null,
+    holdProgress: 0,
+    palmPosition: null,
+    cursorPosition: null,
+    isPinching: false,
+    grabbedCardId: null,
+    errorMessage: null,
+    ...overrides,
+  };
+}
+
+function pointMovedBeyond(
+  prev: ViewportPoint | null,
+  next: ViewportPoint | null,
+  thresholdPx: number,
+): boolean {
+  if ((prev === null) !== (next === null)) return true;
+  if (!prev || !next) return false;
+  return Math.abs(prev.x - next.x) > thresholdPx || Math.abs(prev.y - next.y) > thresholdPx;
+}
+
+function hasHudChanged(prev: GestureHudSnapshot, next: GestureHudSnapshot): boolean {
+  if (
+    prev.status !== next.status ||
+    prev.delegate !== next.delegate ||
+    prev.engineState !== next.engineState ||
+    prev.gestureLabel !== next.gestureLabel ||
+    prev.errorMessage !== next.errorMessage ||
+    prev.isPinching !== next.isPinching ||
+    prev.grabbedCardId !== next.grabbedCardId
+  ) {
+    return true;
+  }
+  const qPrev = Math.round(prev.holdProgress * HOLD_QUANTIZATION_STEPS);
+  const qNext = Math.round(next.holdProgress * HOLD_QUANTIZATION_STEPS);
+  if (qPrev !== qNext) return true;
+  if (pointMovedBeyond(prev.palmPosition, next.palmPosition, PALM_JITTER_THRESHOLD_PX)) return true;
+  return pointMovedBeyond(prev.cursorPosition, next.cursorPosition, CURSOR_JITTER_THRESHOLD_PX);
+}
 
 function mapCameraErrorMessage(error: unknown): string {
   if (error instanceof DOMException) {
@@ -71,19 +121,25 @@ function findCardHandleAtPoint(x: number, y: number): { cardId: string; cardEl: 
   if (typeof document === 'undefined' || typeof document.elementsFromPoint !== 'function') {
     return null;
   }
-  const elements = document.elementsFromPoint(x, y);
-  for (const el of elements) {
-    if (el instanceof HTMLElement) {
-      const handle = el.closest<HTMLElement>('[data-card-drag-handle]');
-      if (handle?.dataset.cardDragHandle) {
-        const cardEl = handle.closest<HTMLElement>('[data-card-id]');
-        if (cardEl) {
-          return { cardId: handle.dataset.cardDragHandle, cardEl };
-        }
-      }
-    }
+  for (const el of document.elementsFromPoint(x, y)) {
+    if (!(el instanceof HTMLElement)) continue;
+    const handle = el.closest<HTMLElement>('[data-card-drag-handle]');
+    const cardId = handle?.dataset.cardDragHandle;
+    if (!cardId) continue;
+    const cardEl = handle.closest<HTMLElement>('[data-card-id]');
+    if (cardEl) return { cardId, cardEl };
   }
   return null;
+}
+
+function getCurrentViewportSize(): { width: number; height: number } {
+  if (typeof window === 'undefined') {
+    return { width: DEFAULT_VIEWPORT_WIDTH_PX, height: DEFAULT_VIEWPORT_HEIGHT_PX };
+  }
+  return {
+    width: window.innerWidth || DEFAULT_VIEWPORT_WIDTH_PX,
+    height: window.innerHeight || DEFAULT_VIEWPORT_HEIGHT_PX,
+  };
 }
 
 export function useGestureLoop({
@@ -101,30 +157,22 @@ export function useGestureLoop({
     typeof navigator.mediaDevices !== 'undefined' &&
     typeof navigator.mediaDevices.getUserMedia === 'function';
 
-  const [hud, setHud] = useState<GestureHudSnapshot>({
-    status: 'off',
-    delegate: null,
-    engineState: 'IDLE',
-    gestureLabel: null,
-    holdProgress: 0,
-    palmPosition: null,
-    cursorPosition: null,
-    isPinching: false,
-    grabbedCardId: null,
-    errorMessage: null,
-  });
+  const [hud, setHud] = useState<GestureHudSnapshot>(() => createHudSnapshot());
+  const [viewportSize, setViewportSize] = useState(getCurrentViewportSize);
 
   const streamRef = useRef<MediaStream | null>(null);
   const recognizerRef = useRef<VisionRecognizerHandle | null>(null);
   const drawingUtilsRef = useRef<DrawingUtils | null>(null);
+  const landmarkBufferRef = useRef<NormalizedLandmark[]>(createLandmarkBuffer());
   const engineRef = useRef<GestureEngine>(new GestureEngine({ clock: () => performance.now() }));
   const pinchRef = useRef<PinchTracker>(new PinchTracker());
   const rafIdRef = useRef<number | null>(null);
-  const lastInferenceAtRef = useRef<number>(0);
-  const lastTimestampSentRef = useRef<number>(0);
-  const lastVideoTimeRef = useRef<number>(-1);
-  const activeSessionRef = useRef<boolean>(false);
-  const hiddenRef = useRef<boolean>(typeof document !== 'undefined' ? document.hidden : false);
+  const lastInferenceAtRef = useRef(0);
+  const lastTimestampSentRef = useRef(0);
+  const lastVideoTimeRef = useRef(-1);
+  const activeSessionRef = useRef(false);
+  const hiddenRef = useRef(typeof document !== 'undefined' ? document.hidden : false);
+  const viewportSizeRef = useRef(viewportSize);
   const lockedRef = useRef(locked);
   const confirmOpenRef = useRef(isConfirmationOpen);
   const showHandLinesRef = useRef(showHandLines);
@@ -137,47 +185,8 @@ export function useGestureLoop({
   showHandLinesRef.current = showHandLines;
   reducedMotionRef.current = reducedMotion;
 
-  const clearHandCanvas = useCallback(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (ctx) {
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-    }
-  }, [canvasRef]);
-
   const commitHudIfChanged = useCallback((next: GestureHudSnapshot) => {
-    const prev = lastUiRef.current;
-    const qHoldPrev = Math.round(prev.holdProgress * 20);
-    const qHoldNext = Math.round(next.holdProgress * 20);
-    const palmChanged =
-      (prev.palmPosition === null) !== (next.palmPosition === null) ||
-      (prev.palmPosition !== null &&
-        next.palmPosition !== null &&
-        (Math.abs(prev.palmPosition.x - next.palmPosition.x) > 12 ||
-          Math.abs(prev.palmPosition.y - next.palmPosition.y) > 12));
-    const cursorChanged =
-      (prev.cursorPosition === null) !== (next.cursorPosition === null) ||
-      (prev.cursorPosition !== null &&
-        next.cursorPosition !== null &&
-        (Math.abs(prev.cursorPosition.x - next.cursorPosition.x) > 4 ||
-          Math.abs(prev.cursorPosition.y - next.cursorPosition.y) > 4));
-
-    if (
-      prev.status === next.status &&
-      prev.delegate === next.delegate &&
-      prev.engineState === next.engineState &&
-      prev.gestureLabel === next.gestureLabel &&
-      prev.errorMessage === next.errorMessage &&
-      prev.isPinching === next.isPinching &&
-      prev.grabbedCardId === next.grabbedCardId &&
-      qHoldPrev === qHoldNext &&
-      !palmChanged &&
-      !cursorChanged
-    ) {
-      return;
-    }
-
+    if (!hasHudChanged(lastUiRef.current, next)) return;
     lastUiRef.current = next;
     setHud(next);
   }, []);
@@ -217,97 +226,61 @@ export function useGestureLoop({
     lastInferenceAtRef.current = 0;
     lastTimestampSentRef.current = 0;
     lastVideoTimeRef.current = -1;
-    clearHandCanvas();
+    clearOverlayCanvas(canvasRef.current);
 
-    commitHudIfChanged({
-      status: 'off',
-      delegate: null,
-      engineState: 'IDLE',
-      gestureLabel: null,
-      holdProgress: 0,
-      palmPosition: null,
-      cursorPosition: null,
-      isPinching: false,
-      grabbedCardId: null,
-      errorMessage: null,
-    });
-  }, [clearHandCanvas, commitHudIfChanged, videoRef]);
+    commitHudIfChanged(createHudSnapshot());
+  }, [canvasRef, commitHudIfChanged, videoRef]);
 
-  const drawMappedHand = useCallback(
+  const handlePinchDrag = useCallback(
     (
       landmarks: NormalizedLandmark[] | null,
-      recognizer: VisionRecognizerHandle,
       viewW: number,
       viewH: number,
       videoW: number,
       videoH: number,
     ) => {
-      const canvas = canvasRef.current;
-      if (!canvas) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, MAX_CANVAS_DPR);
-      const targetW = Math.max(1, Math.round(viewW * dpr));
-      const targetH = Math.max(1, Math.round(viewH * dpr));
-      if (canvas.width !== targetW || canvas.height !== targetH) {
-        canvas.width = targetW;
-        canvas.height = targetH;
+      if (lockedRef.current) {
+        pinchRef.current.reset();
+        grabbedCardRef.current = null;
+        return { isPinching: false, pointer: null as ViewportPoint | null };
       }
 
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const pinch = pinchRef.current.update(landmarks, {
+        viewW,
+        viewH,
+        videoW,
+        videoH,
+        mirrored: true,
+      });
 
-      if (!landmarks || landmarks.length === 0 || !showHandLinesRef.current) {
-        return;
+      if (pinch.justClosed && pinch.pointer) {
+        const hit = findCardHandleAtPoint(pinch.pointer.x, pinch.pointer.y);
+        if (hit) {
+          const rect = hit.cardEl.getBoundingClientRect();
+          grabbedCardRef.current = {
+            id: hit.cardId,
+            offsetX: pinch.pointer.x - rect.left,
+            offsetY: pinch.pointer.y - rect.top,
+          };
+          dispatchAction({ type: 'FOCUS_CARD', id: hit.cardId }, 'gesture');
+        }
+      } else if (pinch.isPinching && pinch.pointer && grabbedCardRef.current) {
+        dispatchAction(
+          {
+            type: 'MOVE_CARD',
+            id: grabbedCardRef.current.id,
+            x: (pinch.pointer.x - grabbedCardRef.current.offsetX) / viewW,
+            y: (pinch.pointer.y - grabbedCardRef.current.offsetY) / viewH,
+          },
+          'gesture',
+        );
+      } else if (pinch.justOpened || !pinch.isPinching) {
+        grabbedCardRef.current = null;
       }
 
-      if (!drawingUtilsRef.current) {
-        drawingUtilsRef.current = recognizer.createDrawingUtils(ctx);
-      }
-
-      const mappedLandmarks: NormalizedLandmark[] = landmarks.map((lm) => {
-        const pt = landmarkToViewport(lm.x, lm.y, viewW, viewH, videoW, videoH, true);
-        return {
-          ...lm,
-          x: pt.x / viewW,
-          y: pt.y / viewH,
-        };
-      });
-
-      const drawer = drawingUtilsRef.current;
-      ctx.save();
-
-      // Dark outline stroke for legibility against bright backgrounds
-      ctx.shadowBlur = 0;
-      drawer.drawConnectors(mappedLandmarks, recognizer.handConnections, {
-        color: 'rgba(9, 13, 22, 0.92)',
-        lineWidth: 7 * dpr,
-      });
-
-      // Glowing bright connector pass
-      if (!reducedMotionRef.current) {
-        ctx.shadowColor = 'rgba(56, 189, 248, 0.95)';
-        ctx.shadowBlur = 12 * dpr;
-      }
-      drawer.drawConnectors(mappedLandmarks, recognizer.handConnections, {
-        color: '#38bdf8',
-        lineWidth: 3 * dpr,
-      });
-
-      // Joint dots: dark rim + bright core
-      ctx.shadowBlur = 0;
-      drawer.drawLandmarks(mappedLandmarks, {
-        color: '#090d16',
-        fillColor: '#090d16',
-        radius: 5.5 * dpr,
-      });
-      drawer.drawLandmarks(mappedLandmarks, {
-        color: '#f8fafc',
-        fillColor: '#38bdf8',
-        radius: 3 * dpr,
-      });
-      ctx.restore();
+      return { isPinching: pinch.isPinching, pointer: pinch.pointer };
     },
-    [canvasRef],
+    [dispatchAction],
   );
 
   const scheduleNextFrame = useCallback(() => {
@@ -317,18 +290,8 @@ export function useGestureLoop({
       if (!activeSessionRef.current) return;
 
       if (hiddenRef.current) {
-        clearHandCanvas();
-        commitHudIfChanged({
-          ...lastUiRef.current,
-          status: 'paused',
-          engineState: 'IDLE',
-          gestureLabel: null,
-          holdProgress: 0,
-          palmPosition: null,
-          cursorPosition: null,
-          isPinching: false,
-          grabbedCardId: null,
-        });
+        clearOverlayCanvas(canvasRef.current);
+        commitHudIfChanged(createHudSnapshot({ ...lastUiRef.current, status: 'paused', engineState: 'IDLE', gestureLabel: null, holdProgress: 0, palmPosition: null, cursorPosition: null, isPinching: false, grabbedCardId: null }));
         scheduleNextFrame();
         return;
       }
@@ -339,7 +302,7 @@ export function useGestureLoop({
       if (
         video &&
         recognizer &&
-        video.readyState >= 2 &&
+        video.readyState >= MIN_VIDEO_HAVE_CURRENT_DATA &&
         rafNowMs - lastInferenceAtRef.current >= TARGET_FRAME_INTERVAL_MS &&
         video.currentTime !== lastVideoTimeRef.current
       ) {
@@ -348,169 +311,111 @@ export function useGestureLoop({
         const monotonicTs = Math.max(rafNowMs, lastTimestampSentRef.current + 1);
         lastTimestampSentRef.current = monotonicTs;
 
-        const viewW = window.innerWidth || 1280;
-        const viewH = window.innerHeight || 720;
-        const videoW = video.videoWidth || 1280;
-        const videoH = video.videoHeight || 720;
+        const { width: viewW, height: viewH } = viewportSizeRef.current;
+        const videoW = video.videoWidth || DEFAULT_VIEWPORT_WIDTH_PX;
+        const videoH = video.videoHeight || DEFAULT_VIEWPORT_HEIGHT_PX;
 
         try {
           const detection = recognizer.recognizeVideoFrame(video, monotonicTs);
-          drawMappedHand(detection.landmarks, recognizer, viewW, viewH, videoW, videoH);
+          drawingUtilsRef.current = renderMappedHandCanvas({
+            canvas: canvasRef.current,
+            landmarks: detection.landmarks,
+            recognizer,
+            drawingUtils: drawingUtilsRef.current,
+            landmarkBuffer: landmarkBufferRef.current,
+            viewW,
+            viewH,
+            videoW,
+            videoH,
+            showHandLines: showHandLinesRef.current,
+            reducedMotion: reducedMotionRef.current,
+          });
 
-          let pinchResult = {
-            isPinching: false,
-            justClosed: false,
-            justOpened: false,
-            ratio: null as number | null,
-            pointer: null as ViewportPoint | null,
-          };
-
-          if (!lockedRef.current) {
-            pinchResult = pinchRef.current.update(detection.landmarks, {
-              viewW,
-              viewH,
-              videoW,
-              videoH,
-              mirrored: true,
-            });
-
-            if (pinchResult.justClosed && pinchResult.pointer) {
-              const hit = findCardHandleAtPoint(pinchResult.pointer.x, pinchResult.pointer.y);
-              if (hit) {
-                const rect = hit.cardEl.getBoundingClientRect();
-                grabbedCardRef.current = {
-                  id: hit.cardId,
-                  offsetX: pinchResult.pointer.x - rect.left,
-                  offsetY: pinchResult.pointer.y - rect.top,
-                };
-                dispatchAction({ type: 'FOCUS_CARD', id: hit.cardId }, 'gesture');
-              }
-            } else if (pinchResult.isPinching && pinchResult.pointer && grabbedCardRef.current) {
-              const targetX = (pinchResult.pointer.x - grabbedCardRef.current.offsetX) / viewW;
-              const targetY = (pinchResult.pointer.y - grabbedCardRef.current.offsetY) / viewH;
-              dispatchAction(
-                { type: 'MOVE_CARD', id: grabbedCardRef.current.id, x: targetX, y: targetY },
-                'gesture',
-              );
-            } else if (pinchResult.justOpened || !pinchResult.isPinching) {
-              grabbedCardRef.current = null;
-            }
-          } else {
-            pinchRef.current.reset();
-            grabbedCardRef.current = null;
-          }
-
+          const pinch = handlePinchDrag(detection.landmarks, viewW, viewH, videoW, videoH);
           const tick = engineRef.current.processFrame(detection.frame, {
             locked: lockedRef.current,
             hidden: hiddenRef.current,
             isConfirmationOpen: confirmOpenRef.current,
-            suppressed: pinchResult.isPinching,
+            suppressed: pinch.isPinching,
           });
 
           if (tick.triggeredAction) {
             dispatchAction(tick.triggeredAction, 'gesture');
           }
 
-          const palmLandmark = detection.landmarks?.[9];
+          const palmLandmark = detection.landmarks?.[MIDDLE_MCP_LANDMARK_INDEX];
           const palmPosition = palmLandmark
             ? landmarkToViewport(palmLandmark.x, palmLandmark.y, viewW, viewH, videoW, videoH, true)
             : null;
 
-          commitHudIfChanged({
-            status: 'active',
-            delegate: recognizer.delegate,
-            engineState: tick.state,
-            gestureLabel: tick.activeGesture,
-            holdProgress: tick.holdProgress,
-            palmPosition,
-            cursorPosition: lockedRef.current ? null : pinchResult.pointer,
-            isPinching: pinchResult.isPinching,
-            grabbedCardId: grabbedCardRef.current?.id ?? null,
-            errorMessage: null,
-          });
+          commitHudIfChanged(
+            createHudSnapshot({
+              status: 'active',
+              delegate: recognizer.delegate,
+              engineState: tick.state,
+              gestureLabel: tick.activeGesture,
+              holdProgress: tick.holdProgress,
+              palmPosition,
+              cursorPosition: lockedRef.current ? null : pinch.pointer,
+              isPinching: pinch.isPinching,
+              grabbedCardId: grabbedCardRef.current?.id ?? null,
+            }),
+          );
         } catch {
           stopCamera();
-          commitHudIfChanged({
-            status: 'error',
-            delegate: null,
-            engineState: 'IDLE',
-            gestureLabel: null,
-            holdProgress: 0,
-            palmPosition: null,
-            cursorPosition: null,
-            isPinching: false,
-            grabbedCardId: null,
-            errorMessage: 'Gesture inference stopped unexpectedly. Keyboard and touch remain active.',
-          });
+          commitHudIfChanged(
+            createHudSnapshot({
+              status: 'error',
+              errorMessage: 'Gesture inference stopped unexpectedly. Keyboard and touch remain active.',
+            }),
+          );
           return;
         }
       }
 
       scheduleNextFrame();
     });
-  }, [clearHandCanvas, commitHudIfChanged, dispatchAction, drawMappedHand, stopCamera, videoRef]);
+  }, [canvasRef, commitHudIfChanged, dispatchAction, handlePinchDrag, stopCamera, videoRef]);
 
   const startCamera = useCallback(async () => {
     if (!isSupported) {
-      commitHudIfChanged({
-        status: 'error',
-        delegate: null,
-        engineState: 'IDLE',
-        gestureLabel: null,
-        holdProgress: 0,
-        palmPosition: null,
-        cursorPosition: null,
-        isPinching: false,
-        grabbedCardId: null,
-        errorMessage: 'Camera API is not supported in this browser. Keyboard and touch remain active.',
-      });
+      commitHudIfChanged(
+        createHudSnapshot({
+          status: 'error',
+          errorMessage: 'Camera API is not supported in this browser. Keyboard and touch remain active.',
+        }),
+      );
       return;
     }
 
     stopCamera();
     activeSessionRef.current = true;
-    const isSessionStopped = (): boolean => !activeSessionRef.current;
-
-    commitHudIfChanged({
-      status: 'initializing',
-      delegate: null,
-      engineState: 'IDLE',
-      gestureLabel: null,
-      holdProgress: 0,
-      palmPosition: null,
-      cursorPosition: null,
-      isPinching: false,
-      grabbedCardId: null,
-      errorMessage: null,
-    });
+    commitHudIfChanged(createHudSnapshot({ status: 'initializing' }));
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: 'user',
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
-          frameRate: { ideal: 30 },
+          width: { ideal: DEFAULT_VIEWPORT_WIDTH_PX },
+          height: { ideal: DEFAULT_VIEWPORT_HEIGHT_PX },
+          frameRate: { ideal: IDEAL_CAMERA_FPS },
         },
         audio: false,
       });
 
-      if (isSessionStopped()) {
-        for (const track of stream.getTracks()) {
-          track.stop();
-        }
+      if (!activeSessionRef.current) {
+        for (const track of stream.getTracks()) track.stop();
         return;
       }
 
       streamRef.current = stream;
-
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
       }
 
       const recognizer = await createVisionRecognizer();
-      if (isSessionStopped()) {
+      if (!activeSessionRef.current) {
         recognizer.close();
         return;
       }
@@ -519,80 +424,45 @@ export function useGestureLoop({
       engineRef.current.reset();
       pinchRef.current.reset();
 
-      commitHudIfChanged({
-        status: hiddenRef.current ? 'paused' : 'active',
-        delegate: recognizer.delegate,
-        engineState: 'IDLE',
-        gestureLabel: null,
-        holdProgress: 0,
-        palmPosition: null,
-        cursorPosition: null,
-        isPinching: false,
-        grabbedCardId: null,
-        errorMessage: null,
-      });
+      commitHudIfChanged(
+        createHudSnapshot({
+          status: hiddenRef.current ? 'paused' : 'active',
+          delegate: recognizer.delegate,
+        }),
+      );
       onAnnounce?.('Camera gesture controls active. Video frames stay on this device.');
       scheduleNextFrame();
     } catch (error) {
       stopCamera();
       const message = mapCameraErrorMessage(error);
-      commitHudIfChanged({
-        status: 'error',
-        delegate: null,
-        engineState: 'IDLE',
-        gestureLabel: null,
-        holdProgress: 0,
-        palmPosition: null,
-        cursorPosition: null,
-        isPinching: false,
-        grabbedCardId: null,
-        errorMessage: message,
-      });
+      commitHudIfChanged(createHudSnapshot({ status: 'error', errorMessage: message }));
       onAnnounce?.(message);
     }
   }, [commitHudIfChanged, isSupported, onAnnounce, scheduleNextFrame, stopCamera, videoRef]);
 
   const clearError = useCallback(() => {
-    commitHudIfChanged({
-      status: 'off',
-      delegate: null,
-      engineState: 'IDLE',
-      gestureLabel: null,
-      holdProgress: 0,
-      palmPosition: null,
-      cursorPosition: null,
-      isPinching: false,
-      grabbedCardId: null,
-      errorMessage: null,
-    });
+    commitHudIfChanged(createHudSnapshot());
   }, [commitHudIfChanged]);
 
   useEffect(() => {
+    const handleResize = (): void => {
+      const nextSize = getCurrentViewportSize();
+      viewportSizeRef.current = nextSize;
+      setViewportSize(nextSize);
+    };
+
     const handleVisibilityChange = (): void => {
       hiddenRef.current = document.hidden;
       if (document.hidden) {
         engineRef.current.reset();
         pinchRef.current.reset();
         grabbedCardRef.current = null;
-        clearHandCanvas();
+        clearOverlayCanvas(canvasRef.current);
         if (activeSessionRef.current) {
-          commitHudIfChanged({
-            ...lastUiRef.current,
-            status: 'paused',
-            engineState: 'IDLE',
-            gestureLabel: null,
-            holdProgress: 0,
-            palmPosition: null,
-            cursorPosition: null,
-            isPinching: false,
-            grabbedCardId: null,
-          });
+          commitHudIfChanged(createHudSnapshot({ ...lastUiRef.current, status: 'paused', engineState: 'IDLE', gestureLabel: null, holdProgress: 0, palmPosition: null, cursorPosition: null, isPinching: false, grabbedCardId: null }));
         }
       } else if (activeSessionRef.current && recognizerRef.current) {
-        commitHudIfChanged({
-          ...lastUiRef.current,
-          status: 'active',
-        });
+        commitHudIfChanged({ ...lastUiRef.current, status: 'active' });
       }
     };
 
@@ -600,18 +470,21 @@ export function useGestureLoop({
       stopCamera();
     };
 
+    window.addEventListener('resize', handleResize, { passive: true });
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('pagehide', handlePageHide);
 
     return () => {
+      window.removeEventListener('resize', handleResize);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('pagehide', handlePageHide);
       stopCamera();
     };
-  }, [clearHandCanvas, commitHudIfChanged, stopCamera]);
+  }, [canvasRef, commitHudIfChanged, stopCamera]);
 
   return {
     hud,
+    viewportSize,
     isSupported,
     startCamera,
     stopCamera,

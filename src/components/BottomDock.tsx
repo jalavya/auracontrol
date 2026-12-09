@@ -1,4 +1,4 @@
-import { useState, type ReactElement, type SyntheticEvent } from 'react';
+import { memo, useState, type ReactElement, type SyntheticEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,10 +13,10 @@ import {
   Volume2,
   XCircle,
 } from 'lucide-react';
+import type { SpeechStatus } from '../hooks/useSpeech';
 import type { ActionDispatcher } from '../lib/actions';
 import { MAX_AGENT_MESSAGE_LENGTH } from '../lib/agentSchema';
 import { DEMO_SCENARIOS, type DemoScenarioId } from '../lib/sampleWorkspaces';
-import type { SpeechStatus } from '../hooks/useSpeech';
 
 export interface BottomDockProps {
   locked: boolean;
@@ -41,7 +41,106 @@ export interface BottomDockProps {
   onRunDemoScenario: (scenarioId: DemoScenarioId) => void;
 }
 
-export function BottomDock({
+function DockBanners({
+  pendingVoiceAgentText,
+  agentError,
+  speechError,
+  speechSupported,
+  lastAgentSay,
+  isListening,
+  transcript,
+  onCancelVoiceSend,
+  onClearSpeechError,
+}: {
+  pendingVoiceAgentText: string | null;
+  agentError: string | null;
+  speechError: string | null;
+  speechSupported: boolean;
+  lastAgentSay: string | null;
+  isListening: boolean;
+  transcript: string;
+  onCancelVoiceSend: () => void;
+  onClearSpeechError: () => void;
+}): ReactElement {
+  return (
+    <>
+      {pendingVoiceAgentText ? (
+        <div
+          role="status"
+          className="aura-subtle rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+        >
+          <span>
+            Sending voice request: <strong>&ldquo;{pendingVoiceAgentText}&rdquo;</strong>
+          </span>
+          <button
+            type="button"
+            onClick={onCancelVoiceSend}
+            className="aura-btn-secondary min-h-11 rounded-xl px-3 py-1 text-xs font-semibold cursor-pointer"
+          >
+            Cancel Voice Send
+          </button>
+        </div>
+      ) : null}
+
+      {agentError ? (
+        <div
+          role="alert"
+          className="rounded-xl px-3 py-2 text-xs font-semibold border"
+          style={{
+            backgroundColor: 'var(--status-error-bg)',
+            color: 'var(--status-error-text)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
+          {agentError}
+        </div>
+      ) : null}
+
+      {speechError ? (
+        <div
+          role="alert"
+          className="rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs border"
+          style={{
+            backgroundColor: 'var(--status-warn-bg)',
+            color: 'var(--status-warn-text)',
+            borderColor: 'var(--border-color)',
+          }}
+        >
+          <span className="font-semibold">{speechError}</span>
+          {speechSupported ? (
+            <button
+              type="button"
+              onClick={onClearSpeechError}
+              className="aura-btn-secondary min-h-11 rounded-xl px-3 py-1 text-xs font-semibold cursor-pointer"
+            >
+              Dismiss
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {lastAgentSay ? (
+        <div className="aura-subtle rounded-xl px-3 py-2 text-xs flex items-start gap-2">
+          <Sparkles className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span className="leading-relaxed">{lastAgentSay}</span>
+        </div>
+      ) : null}
+
+      {isListening || transcript ? (
+        <div className="aura-subtle rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span>
+            <strong>Transcript:</strong> {transcript || 'Listening for speech...'}
+          </span>
+          <span style={{ color: 'var(--text-secondary)' }}>
+            Browser speech recognition may send audio to your browser vendor.
+          </span>
+        </div>
+      ) : null}
+    </>
+  );
+}
+
+function BottomDockBase({
   locked,
   isListening,
   speechSupported,
@@ -79,78 +178,17 @@ export function BottomDock({
       className="fixed bottom-0 inset-x-0 z-30 pb-safe px-3 sm:px-6 pt-2 pointer-events-none"
     >
       <div className="mx-auto max-w-5xl aura-card-glass rounded-2xl p-3 shadow-2xl space-y-2.5 pointer-events-auto">
-        {pendingVoiceAgentText ? (
-          <div
-            role="status"
-            className="aura-subtle rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
-          >
-            <span>
-              Sending voice request: <strong>&ldquo;{pendingVoiceAgentText}&rdquo;</strong>
-            </span>
-            <button
-              type="button"
-              onClick={onCancelVoiceSend}
-              className="aura-btn-secondary min-h-11 rounded-xl px-3 py-1 text-xs font-semibold cursor-pointer"
-            >
-              Cancel Voice Send
-            </button>
-          </div>
-        ) : null}
-
-        {agentError ? (
-          <div
-            role="alert"
-            className="rounded-xl px-3 py-2 text-xs font-semibold border"
-            style={{
-              backgroundColor: 'var(--status-error-bg)',
-              color: 'var(--status-error-text)',
-              borderColor: 'var(--border-color)',
-            }}
-          >
-            {agentError}
-          </div>
-        ) : null}
-
-        {speechError ? (
-          <div
-            role="alert"
-            className="rounded-xl px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs border"
-            style={{
-              backgroundColor: 'var(--status-warn-bg)',
-              color: 'var(--status-warn-text)',
-              borderColor: 'var(--border-color)',
-            }}
-          >
-            <span className="font-semibold">{speechError}</span>
-            {speechSupported ? (
-              <button
-                type="button"
-                onClick={onClearSpeechError}
-                className="aura-btn-secondary min-h-11 rounded-xl px-3 py-1 text-xs font-semibold cursor-pointer"
-              >
-                Dismiss
-              </button>
-            ) : null}
-          </div>
-        ) : null}
-
-        {lastAgentSay ? (
-          <div className="aura-subtle rounded-xl px-3 py-2 text-xs flex items-start gap-2">
-            <Sparkles className="h-4 w-4 shrink-0 mt-0.5" aria-hidden="true" />
-            <span className="leading-relaxed">{lastAgentSay}</span>
-          </div>
-        ) : null}
-
-        {isListening || transcript ? (
-          <div className="aura-subtle rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span>
-              <strong>Transcript:</strong> {transcript || 'Listening for speech...'}
-            </span>
-            <span style={{ color: 'var(--text-secondary)' }}>
-              Browser speech recognition may send audio to your browser vendor.
-            </span>
-          </div>
-        ) : null}
+        <DockBanners
+          pendingVoiceAgentText={pendingVoiceAgentText}
+          agentError={agentError}
+          speechError={speechError}
+          speechSupported={speechSupported}
+          lastAgentSay={lastAgentSay}
+          isListening={isListening}
+          transcript={transcript}
+          onCancelVoiceSend={onCancelVoiceSend}
+          onClearSpeechError={onClearSpeechError}
+        />
 
         <form onSubmit={handleSubmit} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
           <label htmlFor="dock-input" className="sr-only">
@@ -325,3 +363,5 @@ export function BottomDock({
     </section>
   );
 }
+
+export const BottomDock = memo(BottomDockBase);

@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import { Loader2, Sparkles, X } from 'lucide-react';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import type { AskAiMode } from '../lib/actions';
 import { MAX_AGENT_MESSAGE_LENGTH, type AgentLang } from '../lib/agentSchema';
 import type { Card } from '../lib/schemas';
@@ -30,20 +31,19 @@ export function AskAiDialog({
   const [question, setQuestion] = useState('');
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
   const lastSignalRef = useRef(confirmSignalCounter);
 
-  useEffect(() => {
-    if (isOpen) {
-      previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      setQuestion('');
-      confirmButtonRef.current?.focus();
-    } else if (previousFocusRef.current) {
-      previousFocusRef.current.focus();
-      previousFocusRef.current = null;
-    }
-  }, [isOpen]);
+  const resetQuestion = useCallback(() => {
+    setQuestion('');
+  }, []);
+
+  useDialogFocusTrap({
+    isOpen,
+    dialogRef,
+    initialFocusRef: confirmButtonRef,
+    onEscape: onCancel,
+    onOpen: resetQuestion,
+  });
 
   useEffect(() => {
     if (confirmSignalCounter !== lastSignalRef.current) {
@@ -53,44 +53,6 @@ export function AskAiDialog({
       }
     }
   }, [confirmSignalCounter, isOpen, loading, onConfirm, question]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onCancel();
-        return;
-      }
-
-      if (event.key === 'Tab' && dialogRef.current) {
-        const focusable = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), input:not(:disabled), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (!first || !last) return;
-
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [isOpen, onCancel]);
 
   if (!isOpen) {
     return null;

@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ReactElement } from 'react';
+import { useRef, type ReactElement } from 'react';
 import { RotateCcw, X } from 'lucide-react';
+import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import type { AgentLang } from '../lib/agentSchema';
 import type { Preferences, TextSizePreference, ThemePreference } from '../lib/schemas';
 
@@ -13,6 +14,44 @@ export interface SettingsModalProps {
   onClose: () => void;
 }
 
+interface ToggleRowProps {
+  id: string;
+  label: string;
+  description: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}
+
+function SettingToggleRow({
+  id,
+  label,
+  description,
+  checked,
+  onChange,
+}: ToggleRowProps): ReactElement {
+  return (
+    <div className="flex items-center justify-between gap-4 aura-subtle rounded-xl p-3.5">
+      <div>
+        <label htmlFor={id} className="block text-sm font-semibold">
+          {label}
+        </label>
+        <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+          {description}
+        </p>
+      </div>
+      <input
+        id={id}
+        type="checkbox"
+        checked={checked}
+        onChange={(event) => {
+          onChange(event.target.checked);
+        }}
+        className="h-6 w-6 cursor-pointer accent-blue-700"
+      />
+    </div>
+  );
+}
+
 export function SettingsModal({
   isOpen,
   preferences,
@@ -24,56 +63,13 @@ export function SettingsModal({
 }: SettingsModalProps): ReactElement | null {
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (isOpen) {
-      previousFocusRef.current =
-        document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      closeButtonRef.current?.focus();
-    } else if (previousFocusRef.current) {
-      previousFocusRef.current.focus();
-      previousFocusRef.current = null;
-    }
-  }, [isOpen]);
-
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (event: KeyboardEvent): void => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        onClose();
-        return;
-      }
-
-      if (event.key === 'Tab' && dialogRef.current) {
-        const focusable = Array.from(
-          dialogRef.current.querySelectorAll<HTMLElement>(
-            'button:not(:disabled), input:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (!first || !last) return;
-
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown, true);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown, true);
-    };
-  }, [isOpen, onClose]);
+  useDialogFocusTrap({
+    isOpen,
+    dialogRef,
+    initialFocusRef: closeButtonRef,
+    onEscape: onClose,
+  });
 
   if (!isOpen) {
     return null;
@@ -167,85 +163,45 @@ export function SettingsModal({
             </select>
           </div>
 
-          <div className="flex items-center justify-between gap-4 aura-subtle rounded-xl p-3.5">
-            <div>
-              <label htmlFor="setting-high-contrast" className="block text-sm font-semibold">
-                High-Contrast Mode
-              </label>
-              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Makes cards 100% opaque and maximizes border/focus contrast.
-              </p>
-            </div>
-            <input
-              id="setting-high-contrast"
-              type="checkbox"
-              checked={preferences.highContrast}
-              onChange={(event) => {
-                onUpdatePreferences({ highContrast: event.target.checked });
-              }}
-              className="h-6 w-6 cursor-pointer accent-blue-700"
-            />
-          </div>
+          <SettingToggleRow
+            id="setting-high-contrast"
+            label="High-Contrast Mode"
+            description="Makes cards 100% opaque and maximizes border/focus contrast."
+            checked={preferences.highContrast}
+            onChange={(checked) => {
+              onUpdatePreferences({ highContrast: checked });
+            }}
+          />
 
-          <div className="flex items-center justify-between gap-4 aura-subtle rounded-xl p-3.5">
-            <div>
-              <label htmlFor="setting-hand-lines" className="block text-sm font-semibold">
-                Show Hand Lines
-              </label>
-              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Draws MediaPipe hand connectors and joint dots over the camera view.
-              </p>
-            </div>
-            <input
-              id="setting-hand-lines"
-              type="checkbox"
-              checked={preferences.showHandLines}
-              onChange={(event) => {
-                onUpdatePreferences({ showHandLines: event.target.checked });
-              }}
-              className="h-6 w-6 cursor-pointer accent-blue-700"
-            />
-          </div>
+          <SettingToggleRow
+            id="setting-hand-lines"
+            label="Show Hand Lines"
+            description="Draws MediaPipe hand connectors and joint dots over the camera view."
+            checked={preferences.showHandLines}
+            onChange={(checked) => {
+              onUpdatePreferences({ showHandLines: checked });
+            }}
+          />
 
-          <div className="flex items-center justify-between gap-4 aura-subtle rounded-xl p-3.5">
-            <div>
-              <label htmlFor="setting-reduced-motion" className="block text-sm font-semibold">
-                Reduce Motion
-              </label>
-              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Removes glows, animations, and transitions across cards and HUD.
-              </p>
-            </div>
-            <input
-              id="setting-reduced-motion"
-              type="checkbox"
-              checked={preferences.reducedMotion}
-              onChange={(event) => {
-                onUpdatePreferences({ reducedMotion: event.target.checked });
-              }}
-              className="h-6 w-6 cursor-pointer accent-blue-700"
-            />
-          </div>
+          <SettingToggleRow
+            id="setting-reduced-motion"
+            label="Reduce Motion"
+            description="Removes glows, animations, and transitions across cards and HUD."
+            checked={preferences.reducedMotion}
+            onChange={(checked) => {
+              onUpdatePreferences({ reducedMotion: checked });
+            }}
+          />
 
-          <div className="flex items-center justify-between gap-4 aura-subtle rounded-xl p-3.5">
-            <div>
-              <label htmlFor="setting-single-key" className="block text-sm font-semibold">
-                Single-Key Shortcuts (1–5, P, R, L)
-              </label>
-              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Switch off single-character keys (WCAG 2.1.4). Arrow keys and Escape remain active.
-              </p>
-            </div>
-            <input
-              id="setting-single-key"
-              type="checkbox"
-              checked={preferences.singleKeyShortcuts}
-              onChange={(event) => {
-                onUpdatePreferences({ singleKeyShortcuts: event.target.checked });
-              }}
-              className="h-6 w-6 cursor-pointer accent-blue-700"
-            />
-          </div>
+          <SettingToggleRow
+            id="setting-single-key"
+            label="Single-Key Shortcuts (1–5, P, R, L)"
+            description="Switch off single-character keys (WCAG 2.1.4). Arrow keys and Escape remain active."
+            checked={preferences.singleKeyShortcuts}
+            onChange={(checked) => {
+              onUpdatePreferences({ singleKeyShortcuts: checked });
+            }}
+          />
         </div>
 
         <div
