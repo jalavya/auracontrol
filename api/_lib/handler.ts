@@ -2,7 +2,7 @@ import type { z } from 'zod';
 import { createGeminiService, createSdkGeminiClient, type GeminiService } from './gemini';
 import { createInMemoryRateLimiter, type RateLimiter } from './rateLimit';
 
-export const MAX_REQUEST_BODY_BYTES = 8 * 1024;
+const MAX_REQUEST_BODY_BYTES = 8 * 1024;
 
 export interface HandlerEnv {
   GEMINI_API_KEY?: string;

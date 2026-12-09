@@ -15,9 +15,9 @@ import {
   type VisionRecognizerHandle,
 } from '../lib/visionClient';
 
-export type CameraStatus = 'off' | 'initializing' | 'active' | 'paused' | 'error';
+type CameraStatus = 'off' | 'initializing' | 'active' | 'paused' | 'error';
 
-export interface GestureHudSnapshot {
+interface GestureHudSnapshot {
   status: CameraStatus;
   delegate: 'GPU' | 'CPU' | null;
   engineState: GestureEngineState;

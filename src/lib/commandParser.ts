@@ -43,7 +43,7 @@ const PHRASE_RULES: readonly PhraseRule[] = [
   { tokens: ['नही'], action: { type: 'CANCEL' } },
 ];
 
-export function normalizeSpeechTranscript(transcript: string): string {
+function normalizeSpeechTranscript(transcript: string): string {
   return transcript
     .normalize('NFC')
     .toLowerCase()

@@ -758,5 +758,3 @@ export function App(): ReactElement {
     </WorkspaceProvider>
   );
 }
-
-export default App;

@@ -7,7 +7,7 @@ import {
   type HealthResponse,
 } from './agentSchema';
 
-export const DEFAULT_CLIENT_TIMEOUT_MS = 22_000;
+const DEFAULT_CLIENT_TIMEOUT_MS = 22_000;
 
 export class ApiClientError extends Error {
   readonly status: number;

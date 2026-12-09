@@ -2,7 +2,7 @@ import type { Action } from './actions';
 
 export type GestureEngineState = 'IDLE' | 'CANDIDATE' | 'HOLDING' | 'FIRED' | 'COOLDOWN';
 
-export type RecognizedGestureName =
+type RecognizedGestureName =
   | 'Open_Palm'
   | 'Pointing_Up'
   | 'Victory'
@@ -39,10 +39,10 @@ export interface GestureTickResult {
   requiresNeutral: boolean;
 }
 
-export const DEFAULT_MIN_CONFIDENCE = 0.7;
-export const DEFAULT_MIN_CONSECUTIVE_FRAMES = 3;
-export const DEFAULT_HOLD_MS = 500;
-export const DEFAULT_COOLDOWN_MS = 800;
+const DEFAULT_MIN_CONFIDENCE = 0.7;
+const DEFAULT_MIN_CONSECUTIVE_FRAMES = 3;
+const DEFAULT_HOLD_MS = 500;
+const DEFAULT_COOLDOWN_MS = 800;
 
 export function mapGestureToAction(
   gesture: string | null | undefined,
@@ -239,8 +239,4 @@ export class GestureEngine {
       requiresNeutral: false,
     };
   }
-}
-
-export function createGestureEngine(config?: GestureEngineConfig): GestureEngine {
-  return new GestureEngine(config);
 }

@@ -7,7 +7,7 @@ import {
 } from '../../src/lib/agentSchema';
 import { AGENT_SYSTEM_INSTRUCTION, buildAgentUserPrompt } from './prompts';
 
-export const DEFAULT_GEMINI_TIMEOUT_MS = 18_000;
+const DEFAULT_GEMINI_TIMEOUT_MS = 18_000;
 
 export interface GeminiClient {
   generateJson(params: {
@@ -132,7 +132,7 @@ function parseAndValidate<T>(
   return { ok: true, data: result.data };
 }
 
-export class GeminiOutputError extends Error {
+class GeminiOutputError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'GeminiOutputError';

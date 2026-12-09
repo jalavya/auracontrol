@@ -6,13 +6,13 @@ import type {
 } from '@mediapipe/tasks-vision';
 import type { GestureFrame } from './gestureEngine';
 
-export type HandConnections = typeof GestureRecognizer.HAND_CONNECTIONS;
+type HandConnections = typeof GestureRecognizer.HAND_CONNECTIONS;
 
-export const MEDIAPIPE_WASM_BASE_PATH = '/wasm';
-export const GESTURE_MODEL_URL =
+const MEDIAPIPE_WASM_BASE_PATH = '/wasm';
+const GESTURE_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task';
 
-export interface VisionDetectionResult {
+interface VisionDetectionResult {
   frame: GestureFrame;
   landmarks: NormalizedLandmark[] | null;
 }
@@ -25,7 +25,7 @@ export interface VisionRecognizerHandle {
   close(): void;
 }
 
-export function extractTopGesture(result: GestureRecognizerResult): VisionDetectionResult {
+function extractTopGesture(result: GestureRecognizerResult): VisionDetectionResult {
   const firstHand = result.gestures[0];
   const top = firstHand?.[0];
   const landmarks = result.landmarks[0] ?? null;

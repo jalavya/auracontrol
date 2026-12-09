@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ActionDispatcher } from '../lib/actions';
 import { parseVoiceCommand } from '../lib/commandParser';
 
-export type SpeechLanguage = 'en-US' | 'hi-IN';
+type SpeechLanguage = 'en-US' | 'hi-IN';
 export type SpeechStatus = 'idle' | 'listening' | 'unsupported' | 'denied' | 'error';
 
 interface SpeechRecognitionAlternativeLike {
@@ -42,15 +42,18 @@ interface SpeechRecognitionInstance {
 
 type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
 
+declare global {
+  interface Window {
+    SpeechRecognition?: SpeechRecognitionConstructor;
+    webkitSpeechRecognition?: SpeechRecognitionConstructor;
+  }
+}
+
 function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null {
   if (typeof window === 'undefined') {
     return null;
   }
-  const win = window as unknown as {
-    SpeechRecognition?: SpeechRecognitionConstructor;
-    webkitSpeechRecognition?: SpeechRecognitionConstructor;
-  };
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
+  return window.SpeechRecognition ?? window.webkitSpeechRecognition ?? null;
 }
 
 export interface UseSpeechOptions {

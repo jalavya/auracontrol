@@ -3,7 +3,7 @@ import { z } from 'zod';
 export const MAX_AGENT_SAY_LENGTH = 300;
 export const MAX_AGENT_ACTIONS = 4;
 export const MAX_AGENT_MESSAGE_LENGTH = 500;
-export const MAX_CONTEXT_CARDS = 8;
+const MAX_CONTEXT_CARDS = 8;
 export const MAX_CARD_SUMMARY_LENGTH = 200;
 export const MAX_RECENT_TURNS = 6;
 export const MAX_RECENT_TURN_LENGTH = 300;
@@ -11,8 +11,8 @@ export const MAX_CARD_TITLE_LENGTH = 120;
 export const MAX_NOTE_BODY_LENGTH = 800;
 export const MAX_CHECKLIST_ITEMS = 12;
 export const MAX_CHECKLIST_ITEM_LENGTH = 160;
-export const MIN_AGENT_STEPS = 3;
-export const MAX_AGENT_STEPS = 8;
+const MIN_AGENT_STEPS = 3;
+const MAX_AGENT_STEPS = 8;
 export const MAX_STEP_DETAIL_LENGTH = 600;
 export const MIN_CARD_TIMER_SECONDS = 1;
 export const MAX_CARD_TIMER_SECONDS = 86400;
@@ -26,9 +26,9 @@ export const SafeIdSchema = z
   .max(64)
   .regex(/^[a-zA-Z0-9_-]+$/, 'ID must use letters, numbers, hyphens, or underscores.');
 
-export const AgentCardTypeSchema = z.enum(['steps', 'checklist', 'note', 'timer']);
+const AgentCardTypeSchema = z.enum(['steps', 'checklist', 'note', 'timer']);
 
-export const AgentContextCardSchema = z
+const AgentContextCardSchema = z
   .object({
     id: SafeIdSchema,
     type: AgentCardTypeSchema,
@@ -62,7 +62,7 @@ export const AgentRequestSchema = z
   })
   .strict();
 
-export const AgentStepInputSchema = z
+const AgentStepInputSchema = z
   .object({
     title: z.string().trim().min(2).max(MAX_CARD_TITLE_LENGTH),
     detail: z.string().trim().min(2).max(MAX_STEP_DETAIL_LENGTH),
@@ -70,7 +70,7 @@ export const AgentStepInputSchema = z
   })
   .strict();
 
-export const CreateStepsOpSchema = z
+const CreateStepsOpSchema = z
   .object({
     op: z.literal('create_steps'),
     title: z.string().trim().min(2).max(MAX_CARD_TITLE_LENGTH),
@@ -78,7 +78,7 @@ export const CreateStepsOpSchema = z
   })
   .strict();
 
-export const CreateChecklistOpSchema = z
+const CreateChecklistOpSchema = z
   .object({
     op: z.literal('create_checklist'),
     title: z.string().trim().min(2).max(MAX_CARD_TITLE_LENGTH),
@@ -89,7 +89,7 @@ export const CreateChecklistOpSchema = z
   })
   .strict();
 
-export const CreateNoteOpSchema = z
+const CreateNoteOpSchema = z
   .object({
     op: z.literal('create_note'),
     title: z.string().trim().min(2).max(MAX_CARD_TITLE_LENGTH),
@@ -97,7 +97,7 @@ export const CreateNoteOpSchema = z
   })
   .strict();
 
-export const CreateTimerOpSchema = z
+const CreateTimerOpSchema = z
   .object({
     op: z.literal('create_timer'),
     title: z.string().trim().min(2).max(MAX_CARD_TITLE_LENGTH),
@@ -105,28 +105,28 @@ export const CreateTimerOpSchema = z
   })
   .strict();
 
-export const FocusCardOpSchema = z
+const FocusCardOpSchema = z
   .object({
     op: z.literal('focus_card'),
     id: SafeIdSchema,
   })
   .strict();
 
-export const CloseCardOpSchema = z
+const CloseCardOpSchema = z
   .object({
     op: z.literal('close_card'),
     id: SafeIdSchema,
   })
   .strict();
 
-export const ReadCardOpSchema = z
+const ReadCardOpSchema = z
   .object({
     op: z.literal('read_card'),
     id: SafeIdSchema,
   })
   .strict();
 
-export const AgentOperationSchema = z.discriminatedUnion('op', [
+const AgentOperationSchema = z.discriminatedUnion('op', [
   CreateStepsOpSchema,
   CreateChecklistOpSchema,
   CreateNoteOpSchema,
@@ -153,8 +153,6 @@ export const HealthResponseSchema = z
   .strict();
 
 export type AgentLang = z.infer<typeof AgentLangSchema>;
-export type AgentCardType = z.infer<typeof AgentCardTypeSchema>;
-export type AgentContextCard = z.infer<typeof AgentContextCardSchema>;
 export type AgentTurn = z.infer<typeof AgentTurnSchema>;
 export type AgentRequest = z.infer<typeof AgentRequestSchema>;
 export type AgentOperation = z.infer<typeof AgentOperationSchema>;

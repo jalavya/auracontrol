@@ -63,7 +63,7 @@ export function computePinchRatio(landmarks: readonly NormalizedPoint[]): number
   return distance2D(thumbTip, indexTip) / handSize;
 }
 
-export function computePinchMidpointNormalized(
+function computePinchMidpointNormalized(
   landmarks: readonly NormalizedPoint[],
 ): NormalizedPoint | null {
   const thumbTip = landmarks[4];

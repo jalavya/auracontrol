@@ -17,7 +17,7 @@ export const MAX_OPEN_CARDS = 8;
 export const MAX_UNDO_STACK_SIZE = 50;
 export const PERSISTED_STATE_VERSION = 2;
 
-export const CardLayoutSchema = z
+const CardLayoutSchema = z
   .object({
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),
@@ -27,7 +27,7 @@ export const CardLayoutSchema = z
   })
   .strict();
 
-export const CardStepItemSchema = z
+const CardStepItemSchema = z
   .object({
     id: SafeIdSchema,
     title: z.string().trim().min(1).max(MAX_CARD_TITLE_LENGTH),
@@ -37,7 +37,7 @@ export const CardStepItemSchema = z
   })
   .strict();
 
-export const ChecklistItemSchema = z
+const ChecklistItemSchema = z
   .object({
     id: SafeIdSchema,
     text: z.string().trim().min(1).max(MAX_CHECKLIST_ITEM_LENGTH),
@@ -45,7 +45,7 @@ export const ChecklistItemSchema = z
   })
   .strict();
 
-export const StepsCardSchema = z
+const StepsCardSchema = z
   .object({
     id: SafeIdSchema,
     type: z.literal('steps'),
@@ -61,7 +61,7 @@ export const StepsCardSchema = z
   })
   .strict();
 
-export const ChecklistCardSchema = z
+const ChecklistCardSchema = z
   .object({
     id: SafeIdSchema,
     type: z.literal('checklist'),
@@ -76,7 +76,7 @@ export const ChecklistCardSchema = z
   })
   .strict();
 
-export const NoteCardSchema = z
+const NoteCardSchema = z
   .object({
     id: SafeIdSchema,
     type: z.literal('note'),
@@ -91,7 +91,7 @@ export const NoteCardSchema = z
   })
   .strict();
 
-export const TimerCardSchema = z
+const TimerCardSchema = z
   .object({
     id: SafeIdSchema,
     type: z.literal('timer'),
@@ -116,10 +116,10 @@ export const CardSchema = z.discriminatedUnion('type', [
   TimerCardSchema,
 ]);
 
-export const ThemePreferenceSchema = z.enum(['light', 'dark', 'system']);
-export const TextSizePreferenceSchema = z.enum(['standard', 'large', 'xlarge']);
+const ThemePreferenceSchema = z.enum(['light', 'dark', 'system']);
+const TextSizePreferenceSchema = z.enum(['standard', 'large', 'xlarge']);
 
-export const PreferencesSchema = z
+const PreferencesSchema = z
   .object({
     theme: ThemePreferenceSchema,
     highContrast: z.boolean(),
@@ -130,7 +130,7 @@ export const PreferencesSchema = z
   })
   .strict();
 
-export const UndoSnapshotSchema = z
+const UndoSnapshotSchema = z
   .object({
     cards: z.array(CardSchema).max(MAX_OPEN_CARDS),
     focusedCardId: SafeIdSchema.nullable(),
@@ -152,12 +152,6 @@ export const PersistedWorkspaceStateSchema = z
   .strict();
 
 export type CardLayout = z.infer<typeof CardLayoutSchema>;
-export type CardStepItem = z.infer<typeof CardStepItemSchema>;
-export type ChecklistItem = z.infer<typeof ChecklistItemSchema>;
-export type StepsCard = z.infer<typeof StepsCardSchema>;
-export type ChecklistCard = z.infer<typeof ChecklistCardSchema>;
-export type NoteCard = z.infer<typeof NoteCardSchema>;
-export type TimerCard = z.infer<typeof TimerCardSchema>;
 export type Card = z.infer<typeof CardSchema>;
 export type ThemePreference = z.infer<typeof ThemePreferenceSchema>;
 export type TextSizePreference = z.infer<typeof TextSizePreferenceSchema>;
