@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build outputs
+dist/
+coverage/
+
+# Environment variables (never commit real secrets)
+.env
+.env.*
+!.env.example
+
+# Tooling & test artifacts
+.eslintcache
+.vercel/
+playwright-report/
+test-results/
+*.tsbuildinfo
+
+# OS & editor files
+.DS_Store
+Thumbs.db
