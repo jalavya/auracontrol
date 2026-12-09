@@ -1,7 +1,7 @@
 # AuraControl agent rules
 
 ## Product
-AuraControl is a hands-free, multimodal AI workspace. The user states a goal, Gemini returns a validated step-by-step plan, and the user operates the plan by hand gesture, voice, keyboard or touch. All four inputs produce the same typed Action. No single input is ever required to use the app.
+AuraControl is a camera-first, hands-free AI agent. The live camera fills the whole screen. The user speaks, types or gestures a request about any everyday task (cooking, study, repair, fitness, planning and more). A Gemini-powered agent answers by placing floating cards on top of the camera view: step lists, checklists, notes and timers. Cards can be dragged by mouse, touch, keyboard or by pinching in the air. Hand landmarks are drawn over the user's hand. All inputs produce the same typed Action. No single input, and not even the camera, is ever required.
 
 ## Stack
 React, TypeScript (strict), Vite, Tailwind. State with useReducer and Context. Gestures with @mediapipe/tasks-vision (a 0.10.x series; check npm for the current version, do not assume 1.x). Gemini through @google/genai on the server only. zod for validation. Tests with vitest, React Testing Library, user-event, vitest-axe, and Playwright with @axe-core/playwright. Backend is Vercel Functions in /api.
@@ -18,6 +18,7 @@ Before installing anything, check the official docs or npm for the current versi
 8. Honesty. Never fabricate test results, coverage, benchmarks, screenshots, URLs or compliance claims. If something cannot be verified in this environment, say so and list it under Known Limitations.
 9. Code quality. No any, no dead controls, no TODO stubs, no unused dependencies, no empty placeholder files. Pure logic goes in src/lib, browser integrations in src/hooks, UI in src/components, server code in api/.
 10. Done means npm run verify passes. Commit after every passing phase.
-
+11. Agent output is data. The model may only return the allowlisted UI operations defined in src/lib/agentSchema.ts. Validate with strict zod, cap the number of operations and open cards, and never act on anything else the model returns.
+12. Repo size. The hackathon limit is 10 MB for the whole repository. Keep tracked files under 3 MB. Never commit node_modules, dist, coverage, test output, model files, WASM, videos, GIFs, fonts or large images. Vision assets are generated at build time into a gitignored folder. npm run verify runs scripts/check-repo-size.mjs.
 ## Scripts that must exist
 dev, build, lint, typecheck, test, test:coverage, test:e2e, and verify (lint, typecheck, test:coverage, build, npm audit --omit=dev, scorecard check once it exists).

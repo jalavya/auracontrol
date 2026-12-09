@@ -3,33 +3,30 @@ import {
   createActionDispatcher,
   type Action,
   type ActionDispatcher,
-  type AskAiMode,
   type InputSource,
+  type SnapTarget,
 } from '../lib/actions';
 import {
-  buildOfflineAssistReply,
-  resolveEffectiveStep,
-  type EffectiveStep,
-  type StepAssistReply,
-} from '../lib/offlineAssist';
-import { SAMPLE_WORKSPACES } from '../lib/sampleWorkspaces';
+  MAX_RECENT_TURNS,
+  MAX_RECENT_TURN_LENGTH,
+  type AgentLang,
+  type AgentOperation,
+  type AgentTurn,
+} from '../lib/agentSchema';
 import {
+  MAX_OPEN_CARDS,
   MAX_UNDO_STACK_SIZE,
   PERSISTED_STATE_VERSION,
   PersistedWorkspaceStateSchema,
-  StepDetailSchema,
-  StepTitleSchema,
-  TimerSecondsSchema,
-  WorkspaceSchema,
-  type InputMode,
+  type Card,
+  type CardLayout,
   type PersistedWorkspaceState,
   type Preferences,
-  type StepEditsMap,
-  type UndoEntry,
-  type Workspace,
+  type UndoSnapshot,
 } from '../lib/schemas';
 
-export const STORAGE_KEY = 'auracontrol.workspace.v1';
+export const STORAGE_KEY = 'auracontrol.workspace.v2';
+export const LEGACY_STORAGE_KEY_V1 = 'auracontrol.workspace.v1';
 
 export const DEFAULT_PREFERENCES: Preferences = {
   theme: 'system',
@@ -37,78 +34,107 @@ export const DEFAULT_PREFERENCES: Preferences = {
   textSize: 'standard',
   reducedMotion: false,
   singleKeyShortcuts: true,
+  showHandLines: true,
 };
-
-export type WorkspaceStatus = 'idle' | 'loading' | 'error';
 
 export interface WorkspaceState {
   hasConsented: boolean;
-  workspace: Workspace | null;
-  status: WorkspaceStatus;
-  errorMessage: string | null;
-  activeStepIndex: number;
-  completedStepIds: string[];
-  edits: StepEditsMap;
-  undoStack: UndoEntry[];
+  cards: Card[];
+  focusedCardId: string | null;
+  undoStack: UndoSnapshot[];
   locked: boolean;
-  inputMode: InputMode;
+  language: AgentLang;
   isListening: boolean;
   preferences: Preferences;
-  timerSecondsRemaining: number | null;
-  timerRunning: boolean;
-  aiResponse: StepAssistReply | null;
-  pendingAskAi: { mode: AskAiMode } | null;
+  recentTurns: AgentTurn[];
+  pendingAskAi: { mode: 'explain' | 'summarize' | 'clarify'; cardId: string | null } | null;
   confirmSignalCounter: number;
   liveAnnouncement: string;
+  lastAgentSay: string | null;
   storageNotice: string | null;
   lastActionSource: InputSource | null;
   focusRequestCounter: number;
+  moveModeCardId: string | null;
+  isDemoMode: boolean;
 }
 
 export type WorkspaceSystemAction =
-  | { type: 'ACCEPT_CONSENT'; sampleId?: string }
-  | { type: 'LOAD_SAMPLE'; sampleId: string }
-  | { type: 'SET_WORKSPACE'; workspace: Workspace }
-  | { type: 'CLEAR_WORKSPACE' }
-  | { type: 'SET_LOADING'; message?: string }
-  | { type: 'SET_ERROR'; message: string }
-  | { type: 'DISMISS_ERROR' }
+  | { type: 'ACCEPT_CONSENT' }
   | { type: 'DISMISS_STORAGE_NOTICE' }
   | { type: 'UPDATE_PREFERENCES'; patch: Partial<Preferences> }
+  | { type: 'SET_LANGUAGE'; language: AgentLang }
+  | { type: 'SET_DEMO_MODE'; isDemoMode: boolean }
   | { type: 'RESET_ALL' }
-  | { type: 'SELECT_STEP'; index: number }
-  | { type: 'TICK_TIMER' }
-  | { type: 'TOGGLE_TIMER_RUNNING' }
-  | { type: 'CLEAR_TIMER' }
-  | { type: 'CLOSE_AI_PANEL' }
-  | { type: 'SET_AI_RESPONSE'; reply: StepAssistReply }
-  | { type: 'USE_OFFLINE_ASSIST'; mode: AskAiMode }
   | { type: 'SET_LISTENING'; listening: boolean; announcement?: string }
   | { type: 'ANNOUNCE'; message: string }
+  | { type: 'SET_MOVE_MODE'; cardId: string | null }
+  | { type: 'RECORD_TURN'; turn: AgentTurn }
+  | { type: 'SYNC_TIMERS'; nowMs: number }
+  | { type: 'CLAMP_ALL_CARDS'; viewportW: number; viewportH: number }
   | { type: 'RECORD_ACTION_SOURCE'; source: InputSource };
 
 export type StoreAction = Action | WorkspaceSystemAction;
 
-function defaultWorkspace(): Workspace {
-  const first = SAMPLE_WORKSPACES[0];
-  if (!first) {
-    throw new Error('At least one sample workspace must be configured.');
+const DEFAULT_CARD_POSITIONS: ReadonlyArray<{ x: number; y: number }> = [
+  { x: 0.04, y: 0.14 },
+  { x: 0.36, y: 0.14 },
+  { x: 0.68, y: 0.14 },
+  { x: 0.04, y: 0.48 },
+  { x: 0.36, y: 0.48 },
+  { x: 0.68, y: 0.48 },
+  { x: 0.2, y: 0.28 },
+  { x: 0.52, y: 0.28 },
+];
+
+export function clampFraction(value: number, min = 0.01, max = 0.92): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, value));
+}
+
+export function clampCardLayout(
+  layout: CardLayout,
+  viewportW = 1280,
+  viewportH = 720,
+  cardW = 340,
+  cardH = 260,
+): CardLayout {
+  const safeW = Math.max(320, viewportW);
+  const safeH = Math.max(320, viewportH);
+  const maxX = Math.max(0.02, 1 - Math.min(cardW, safeW * 0.92) / safeW);
+  const maxY = Math.max(0.08, 1 - Math.min(cardH, safeH * 0.5) / safeH);
+  return {
+    ...layout,
+    x: clampFraction(layout.x, 0.01, maxX),
+    y: clampFraction(layout.y, 0.08, maxY),
+  };
+}
+
+export function getSnapCoordinates(target: SnapTarget): { x: number; y: number } {
+  switch (target) {
+    case 'top-left':
+      return { x: 0.03, y: 0.12 };
+    case 'top-right':
+      return { x: 0.68, y: 0.12 };
+    case 'bottom-left':
+      return { x: 0.03, y: 0.52 };
+    case 'bottom-right':
+      return { x: 0.68, y: 0.52 };
+    case 'center':
+      return { x: 0.34, y: 0.26 };
   }
-  return first;
 }
 
 export function createInitialPersistedState(): PersistedWorkspaceState {
   return {
     version: PERSISTED_STATE_VERSION,
     hasConsented: false,
-    workspace: defaultWorkspace(),
-    activeStepIndex: 0,
-    completedStepIds: [],
-    edits: {},
+    cards: [],
+    focusedCardId: null,
     undoStack: [],
     locked: false,
-    inputMode: 'touch',
+    language: 'en',
     preferences: { ...DEFAULT_PREFERENCES },
+    recentTurns: [],
   };
 }
 
@@ -116,66 +142,104 @@ export function createStateFromPersisted(
   persisted: PersistedWorkspaceState,
   storageNotice: string | null = null,
 ): WorkspaceState {
-  const stepCount = persisted.workspace?.steps.length ?? 0;
-  const clampedIndex =
-    stepCount > 0 ? Math.min(Math.max(0, persisted.activeStepIndex), stepCount - 1) : 0;
-
   return {
     hasConsented: persisted.hasConsented,
-    workspace: persisted.workspace,
-    status: 'idle',
-    errorMessage: null,
-    activeStepIndex: clampedIndex,
-    completedStepIds: [...persisted.completedStepIds],
-    edits: { ...persisted.edits },
-    undoStack: [...persisted.undoStack],
+    cards: persisted.cards.map((card) => ({
+      ...card,
+      layout: clampCardLayout(card.layout),
+    })),
+    focusedCardId: persisted.focusedCardId,
+    undoStack: persisted.undoStack,
     locked: persisted.locked,
-    inputMode: persisted.inputMode,
+    language: persisted.language,
     isListening: false,
     preferences: { ...persisted.preferences },
-    timerSecondsRemaining: null,
-    timerRunning: false,
-    aiResponse: null,
+    recentTurns: persisted.recentTurns,
     pendingAskAi: null,
     confirmSignalCounter: 0,
     liveAnnouncement: '',
+    lastAgentSay: null,
     storageNotice,
     lastActionSource: null,
     focusRequestCounter: 0,
+    moveModeCardId: null,
+    isDemoMode: true,
   };
 }
 
 export interface LoadStorageResult {
   persisted: PersistedWorkspaceState;
-  corrupted: boolean;
+  notice: string | null;
 }
 
 export function loadPersistedState(storage?: Storage): LoadStorageResult {
   const targetStorage = storage ?? (typeof window !== 'undefined' ? window.localStorage : undefined);
   if (!targetStorage) {
-    return { persisted: createInitialPersistedState(), corrupted: false };
+    return { persisted: createInitialPersistedState(), notice: null };
+  }
+
+  let v1Present = false;
+  try {
+    if (targetStorage.getItem(LEGACY_STORAGE_KEY_V1) !== null) {
+      v1Present = true;
+      targetStorage.removeItem(LEGACY_STORAGE_KEY_V1);
+    }
+  } catch {
+    // Ignore storage access errors safely.
   }
 
   let raw: string | null = null;
   try {
     raw = targetStorage.getItem(STORAGE_KEY);
   } catch {
-    return { persisted: createInitialPersistedState(), corrupted: true };
+    return {
+      persisted: createInitialPersistedState(),
+      notice: 'Saved workspace storage could not be read and was reset to safe defaults.',
+    };
   }
 
   if (raw === null) {
-    return { persisted: createInitialPersistedState(), corrupted: false };
+    return {
+      persisted: createInitialPersistedState(),
+      notice: v1Present
+        ? 'Legacy version 1 workspace data was discarded for the new card layout.'
+        : null,
+    };
   }
 
   try {
     const parsedJson: unknown = JSON.parse(raw);
+    if (
+      typeof parsedJson === 'object' &&
+      parsedJson !== null &&
+      'version' in parsedJson &&
+      (parsedJson as { version?: unknown }).version === 1
+    ) {
+      return {
+        persisted: createInitialPersistedState(),
+        notice: 'Version 1 workspace data was discarded after upgrading to version 2 cards.',
+      };
+    }
+
     const result = PersistedWorkspaceStateSchema.safeParse(parsedJson);
     if (!result.success) {
-      return { persisted: createInitialPersistedState(), corrupted: true };
+      return {
+        persisted: createInitialPersistedState(),
+        notice: 'Saved workspace data was invalid or corrupted and has been reset to defaults.',
+      };
     }
-    return { persisted: result.data, corrupted: false };
+
+    return {
+      persisted: result.data,
+      notice: v1Present
+        ? 'Legacy version 1 workspace data was discarded for the new card layout.'
+        : null,
+    };
   } catch {
-    return { persisted: createInitialPersistedState(), corrupted: true };
+    return {
+      persisted: createInitialPersistedState(),
+      notice: 'Saved workspace data was invalid JSON and has been reset to defaults.',
+    };
   }
 }
 
@@ -188,20 +252,19 @@ export function savePersistedState(state: WorkspaceState, storage?: Storage): vo
   const payload: PersistedWorkspaceState = {
     version: PERSISTED_STATE_VERSION,
     hasConsented: state.hasConsented,
-    workspace: state.workspace,
-    activeStepIndex: state.activeStepIndex,
-    completedStepIds: state.completedStepIds,
-    edits: state.edits,
+    cards: state.cards.slice(-MAX_OPEN_CARDS),
+    focusedCardId: state.focusedCardId,
     undoStack: state.undoStack.slice(-MAX_UNDO_STACK_SIZE),
     locked: state.locked,
-    inputMode: state.inputMode,
+    language: state.language,
     preferences: state.preferences,
+    recentTurns: state.recentTurns.slice(-MAX_RECENT_TURNS),
   };
 
   try {
     targetStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
   } catch {
-    // Ignore quota/private-mode storage write failures safely.
+    // Ignore storage quota/private-mode errors safely.
   }
 }
 
@@ -212,73 +275,208 @@ export function clearPersistedState(storage?: Storage): void {
   }
   try {
     targetStorage.removeItem(STORAGE_KEY);
+    targetStorage.removeItem(LEGACY_STORAGE_KEY_V1);
   } catch {
     // Ignore storage removal errors safely.
   }
 }
 
 export function createInitialWorkspaceState(storage?: Storage): WorkspaceState {
-  const { persisted, corrupted } = loadPersistedState(storage);
-  const notice = corrupted
-    ? 'Saved workspace data was invalid or corrupted and has been recovered to safe defaults.'
-    : null;
+  const { persisted, notice } = loadPersistedState(storage);
   return createStateFromPersisted(persisted, notice);
 }
 
-function pushUndoEntry(stack: UndoEntry[], entry: UndoEntry): UndoEntry[] {
-  const next = [...stack, entry];
+function pushUndoSnapshot(state: WorkspaceState): UndoSnapshot[] {
+  const snapshot: UndoSnapshot = {
+    cards: state.cards,
+    focusedCardId: state.focusedCardId,
+  };
+  const next = [...state.undoStack, snapshot];
   if (next.length > MAX_UNDO_STACK_SIZE) {
     return next.slice(next.length - MAX_UNDO_STACK_SIZE);
   }
   return next;
 }
 
-function findNextIncompleteIndex(
-  workspace: Workspace,
-  completedIds: string[],
-  currentIndex: number,
-): number {
-  const completedSet = new Set(completedIds);
-  for (let offset = 1; offset < workspace.steps.length; offset += 1) {
-    const candidateIndex = currentIndex + offset;
-    const step = workspace.steps[candidateIndex];
-    if (step && !completedSet.has(step.id)) {
-      return candidateIndex;
-    }
+function highestZIndex(cards: readonly Card[]): number {
+  let max = 0;
+  for (const card of cards) {
+    if (card.layout.z > max) max = card.layout.z;
   }
-  if (currentIndex + 1 < workspace.steps.length) {
-    return currentIndex + 1;
-  }
-  return currentIndex;
+  return max;
 }
 
-function applyEditToMap(
-  edits: StepEditsMap,
-  originalStep: Workspace['steps'][number],
-  field: 'title' | 'detail',
-  value: string,
-): StepEditsMap {
-  const existing = edits[originalStep.id];
-  const nextTitle = field === 'title' ? value : existing?.title;
-  const nextDetail = field === 'detail' ? value : existing?.detail;
-
-  const cleanedTitle = nextTitle !== undefined && nextTitle !== originalStep.title ? nextTitle : undefined;
-  const cleanedDetail =
-    nextDetail !== undefined && nextDetail !== originalStep.detail ? nextDetail : undefined;
-
-  if (cleanedTitle === undefined && cleanedDetail === undefined) {
-    return Object.fromEntries(
-      Object.entries(edits).filter(([stepId]) => stepId !== originalStep.id),
-    );
+function nextCardSlot(existingCount: number, isPhone: boolean): CardLayout {
+  if (isPhone) {
+    const slot = existingCount % 6;
+    return {
+      x: 0.04,
+      y: clampFraction(0.11 + slot * 0.08),
+      z: existingCount + 1,
+      collapsed: existingCount > 0,
+      pinned: false,
+    };
   }
-
-  return {
-    ...edits,
-    [originalStep.id]: {
-      ...(cleanedTitle !== undefined ? { title: cleanedTitle } : {}),
-      ...(cleanedDetail !== undefined ? { detail: cleanedDetail } : {}),
-    },
+  const slot = DEFAULT_CARD_POSITIONS[existingCount % DEFAULT_CARD_POSITIONS.length] ?? {
+    x: 0.08,
+    y: 0.16,
   };
+  return {
+    x: slot.x,
+    y: slot.y,
+    z: existingCount + 1,
+    collapsed: false,
+    pinned: false,
+  };
+}
+
+function isPhoneViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 640;
+}
+
+function insertCardWithCap(cards: readonly Card[], newCard: Card): Card[] {
+  const next = [...cards];
+  while (next.length >= MAX_OPEN_CARDS) {
+    const unpinnedIdx = next.findIndex((card) => !card.layout.pinned);
+    if (unpinnedIdx !== -1) {
+      next.splice(unpinnedIdx, 1);
+    } else {
+      next.shift();
+    }
+  }
+  next.push({
+    ...newCard,
+    layout: clampCardLayout({
+      ...newCard.layout,
+      z: Math.max(newCard.layout.z, highestZIndex(next) + 1),
+    }),
+  });
+  return next;
+}
+
+function createId(prefix: string, seed: number): string {
+  return `${prefix}-${Date.now().toString(36)}-${String(seed)}`;
+}
+
+function materializeAgentOperation(
+  op: AgentOperation,
+  existingCards: readonly Card[],
+  seed: number,
+  isPhone: boolean,
+): Card | null {
+  const layout = nextCardSlot(existingCards.length, isPhone);
+  layout.z = highestZIndex(existingCards) + 1;
+
+  switch (op.op) {
+    case 'create_steps':
+      return {
+        id: createId('steps', seed),
+        type: 'steps',
+        title: op.title,
+        layout,
+        content: {
+          activeStepIndex: 0,
+          steps: op.steps.map((s, idx) => ({
+            id: `s-${String(seed)}-${String(idx + 1)}`,
+            title: s.title,
+            detail: s.detail,
+            ...(s.durationMin !== undefined ? { durationMin: s.durationMin } : {}),
+            done: false,
+          })),
+        },
+      };
+    case 'create_checklist':
+      return {
+        id: createId('check', seed),
+        type: 'checklist',
+        title: op.title,
+        layout,
+        content: {
+          items: op.items.map((text, idx) => ({
+            id: `c-${String(seed)}-${String(idx + 1)}`,
+            text,
+            done: false,
+          })),
+        },
+      };
+    case 'create_note':
+      return {
+        id: createId('note', seed),
+        type: 'note',
+        title: op.title,
+        layout,
+        content: {
+          body: op.body,
+        },
+      };
+    case 'create_timer':
+      return {
+        id: createId('timer', seed),
+        type: 'timer',
+        title: op.title,
+        layout,
+        content: {
+          totalSeconds: op.seconds,
+          remainingSeconds: op.seconds,
+          running: false,
+          endAtMs: null,
+        },
+      };
+    default:
+      return null;
+  }
+}
+
+export function summarizeCardForAgent(card: Card): string {
+  switch (card.type) {
+    case 'steps': {
+      const idx = card.content.activeStepIndex;
+      const step = card.content.steps[idx];
+      const doneCount = card.content.steps.filter((s) => s.done).length;
+      return `${String(doneCount)}/${String(card.content.steps.length)} done; active step ${String(idx + 1)}: ${step?.title ?? ''}`.slice(
+        0,
+        200,
+      );
+    }
+    case 'checklist': {
+      const doneCount = card.content.items.filter((i) => i.done).length;
+      return `${String(doneCount)}/${String(card.content.items.length)} items checked`.slice(0, 200);
+    }
+    case 'note':
+      return card.content.body.slice(0, 200);
+    case 'timer':
+      return `${String(card.content.remainingSeconds)}s remaining (${card.content.running ? 'running' : 'paused'})`.slice(
+        0,
+        200,
+      );
+  }
+}
+
+export function describeCardForSpeech(card: Card): string {
+  switch (card.type) {
+    case 'steps': {
+      const idx = card.content.activeStepIndex;
+      const step = card.content.steps[idx];
+      if (!step) return `${card.title}.`;
+      return `${card.title}, step ${String(idx + 1)} of ${String(card.content.steps.length)}: ${step.title}. ${step.detail}`;
+    }
+    case 'checklist': {
+      const pending = card.content.items.filter((i) => !i.done).map((i) => i.text);
+      return pending.length > 0
+        ? `${card.title}. Remaining items: ${pending.join(', ')}.`
+        : `${card.title}. All checklist items are complete.`;
+    }
+    case 'note':
+      return `${card.title}. ${card.content.body}`;
+    case 'timer':
+      return `${card.title}. ${String(card.content.remainingSeconds)} seconds remaining.`;
+  }
+}
+
+function getTargetCard(state: WorkspaceState, cardId?: string): Card | null {
+  const id = cardId ?? state.focusedCardId ?? state.cards[state.cards.length - 1]?.id ?? null;
+  if (!id) return null;
+  return state.cards.find((c) => c.id === id) ?? null;
 }
 
 export function workspaceReducer(state: WorkspaceState, action: StoreAction): WorkspaceState {
@@ -287,138 +485,13 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
       return {
         ...state,
         lastActionSource: action.source,
-        inputMode:
-          action.source === 'keyboard' || action.source === 'touch' || action.source === 'voice'
-            ? action.source
-            : state.inputMode,
       };
 
-    case 'ACCEPT_CONSENT': {
-      const targetSample = action.sampleId
-        ? SAMPLE_WORKSPACES.find((s) => s.id === action.sampleId)
-        : undefined;
-      if (targetSample) {
-        return {
-          ...state,
-          hasConsented: true,
-          workspace: targetSample,
-          status: 'idle',
-          errorMessage: null,
-          activeStepIndex: 0,
-          completedStepIds: [],
-          edits: {},
-          undoStack: [],
-          timerSecondsRemaining: null,
-          timerRunning: false,
-          aiResponse: null,
-          liveAnnouncement: `Loaded demo workspace: ${targetSample.title}.`,
-          focusRequestCounter: state.focusRequestCounter + 1,
-        };
-      }
+    case 'ACCEPT_CONSENT':
       return {
         ...state,
         hasConsented: true,
         liveAnnouncement: 'Workspace ready.',
-        focusRequestCounter: state.focusRequestCounter + 1,
-      };
-    }
-
-    case 'LOAD_SAMPLE': {
-      const sample = SAMPLE_WORKSPACES.find((s) => s.id === action.sampleId);
-      if (!sample) {
-        return {
-          ...state,
-          status: 'error',
-          errorMessage: 'Selected sample workspace was not found.',
-          liveAnnouncement: 'Sample workspace could not be loaded.',
-        };
-      }
-      return {
-        ...state,
-        hasConsented: true,
-        workspace: sample,
-        status: 'idle',
-        errorMessage: null,
-        activeStepIndex: 0,
-        completedStepIds: [],
-        edits: {},
-        undoStack: [],
-        locked: false,
-        timerSecondsRemaining: null,
-        timerRunning: false,
-        aiResponse: null,
-        liveAnnouncement: `Loaded demo workspace: ${sample.title}.`,
-        focusRequestCounter: state.focusRequestCounter + 1,
-      };
-    }
-
-    case 'SET_WORKSPACE': {
-      const parsed = WorkspaceSchema.safeParse(action.workspace);
-      if (!parsed.success) {
-        return {
-          ...state,
-          status: 'error',
-          errorMessage: 'Workspace data failed validation.',
-          liveAnnouncement: 'Workspace validation failed.',
-        };
-      }
-      return {
-        ...state,
-        hasConsented: true,
-        workspace: parsed.data,
-        status: 'idle',
-        errorMessage: null,
-        activeStepIndex: 0,
-        completedStepIds: [],
-        edits: {},
-        undoStack: [],
-        locked: false,
-        timerSecondsRemaining: null,
-        timerRunning: false,
-        aiResponse: null,
-        liveAnnouncement: `Loaded workspace: ${parsed.data.title}.`,
-        focusRequestCounter: state.focusRequestCounter + 1,
-      };
-    }
-
-    case 'CLEAR_WORKSPACE':
-      return {
-        ...state,
-        workspace: null,
-        status: 'idle',
-        errorMessage: null,
-        activeStepIndex: 0,
-        completedStepIds: [],
-        edits: {},
-        undoStack: [],
-        locked: false,
-        timerSecondsRemaining: null,
-        timerRunning: false,
-        aiResponse: null,
-        liveAnnouncement: 'Workspace cleared. Choose a sample workspace to begin.',
-      };
-
-    case 'SET_LOADING':
-      return {
-        ...state,
-        status: 'loading',
-        errorMessage: null,
-        liveAnnouncement: action.message ?? 'Loading workspace...',
-      };
-
-    case 'SET_ERROR':
-      return {
-        ...state,
-        status: 'error',
-        errorMessage: action.message,
-        liveAnnouncement: `Error: ${action.message}`,
-      };
-
-    case 'DISMISS_ERROR':
-      return {
-        ...state,
-        status: 'idle',
-        errorMessage: null,
       };
 
     case 'DISMISS_STORAGE_NOTICE':
@@ -434,51 +507,28 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
           ...state.preferences,
           ...action.patch,
         },
-        liveAnnouncement: 'Display and accessibility preferences updated.',
+        liveAnnouncement: 'Preferences updated.',
+      };
+
+    case 'SET_LANGUAGE':
+      return {
+        ...state,
+        language: action.language,
+        liveAnnouncement: action.language === 'hi' ? 'Language set to Hindi.' : 'Language set to English.',
+      };
+
+    case 'SET_DEMO_MODE':
+      return {
+        ...state,
+        isDemoMode: action.isDemoMode,
       };
 
     case 'RESET_ALL': {
       const fresh = createStateFromPersisted(createInitialPersistedState(), null);
       return {
         ...fresh,
-        liveAnnouncement: 'Workspace and saved preferences reset to defaults.',
-      };
-    }
-
-    case 'SELECT_STEP': {
-      if (!state.workspace) return state;
-      if (state.locked) {
-        return {
-          ...state,
-          liveAnnouncement: 'Controls are locked. Unlock controls to change steps.',
-        };
-      }
-      if (action.index < 0 || action.index >= state.workspace.steps.length) {
-        return state;
-      }
-      const step = state.workspace.steps[action.index];
-      if (!step) return state;
-      const effective = resolveEffectiveStep(step, state.edits);
-      return {
-        ...state,
-        activeStepIndex: action.index,
-        timerSecondsRemaining: null,
-        timerRunning: false,
-        aiResponse: null,
-        liveAnnouncement: `Step ${String(action.index + 1)} of ${String(state.workspace.steps.length)}: ${effective.title}.`,
-        focusRequestCounter: state.focusRequestCounter + 1,
-      };
-    }
-
-    case 'LISTEN_TOGGLE': {
-      const nextListening = !state.isListening;
-      return {
-        ...state,
-        isListening: nextListening,
-        inputMode: nextListening ? 'voice' : state.inputMode,
-        liveAnnouncement: nextListening
-          ? 'Voice listening enabled.'
-          : 'Voice listening turned off.',
+        hasConsented: state.hasConsented,
+        liveAnnouncement: 'All cards and preferences reset.',
       };
     }
 
@@ -486,7 +536,6 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
       return {
         ...state,
         isListening: action.listening,
-        inputMode: action.listening ? 'voice' : state.inputMode,
         liveAnnouncement: action.announcement ?? state.liveAnnouncement,
       };
 
@@ -496,379 +545,602 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
         liveAnnouncement: action.message,
       };
 
+    case 'SET_MOVE_MODE':
+      return {
+        ...state,
+        moveModeCardId: action.cardId,
+        liveAnnouncement: action.cardId
+          ? 'Move mode active. Use arrow keys to move card, Shift plus arrow for larger steps, Enter or Escape to finish.'
+          : 'Exited move mode.',
+      };
+
+    case 'RECORD_TURN': {
+      const text = action.turn.text.trim().slice(0, MAX_RECENT_TURN_LENGTH);
+      if (!text) return state;
+      const nextTurns = [...state.recentTurns, { role: action.turn.role, text }].slice(
+        -MAX_RECENT_TURNS,
+      );
+      return {
+        ...state,
+        recentTurns: nextTurns,
+      };
+    }
+
+    case 'LISTEN_TOGGLE': {
+      const nextListening = !state.isListening;
+      return {
+        ...state,
+        isListening: nextListening,
+        liveAnnouncement: nextListening ? 'Voice listening enabled.' : 'Voice listening turned off.',
+      };
+    }
+
     case 'LOCK_TOGGLE': {
       const nextLocked = !state.locked;
       return {
         ...state,
         locked: nextLocked,
-        liveAnnouncement: nextLocked
-          ? 'Step navigation and editing locked.'
-          : 'Controls unlocked.',
+        moveModeCardId: nextLocked ? null : state.moveModeCardId,
+        liveAnnouncement: nextLocked ? 'Controls locked.' : 'Controls unlocked.',
       };
     }
 
-    case 'NEXT': {
-      if (!state.workspace) return state;
+    case 'CREATE_CARD': {
       if (state.locked) {
-        return {
-          ...state,
-          liveAnnouncement: 'Controls are locked. Unlock controls to move to the next step.',
-        };
+        return { ...state, liveAnnouncement: 'Controls are locked.' };
       }
-      if (state.activeStepIndex >= state.workspace.steps.length - 1) {
-        return {
-          ...state,
-          liveAnnouncement: 'Already on the final step.',
-        };
-      }
-      const nextIndex = state.activeStepIndex + 1;
-      const nextStep = state.workspace.steps[nextIndex];
-      if (!nextStep) return state;
-      const effective = resolveEffectiveStep(nextStep, state.edits);
+      const nextUndo = pushUndoSnapshot(state);
+      const nextCards = insertCardWithCap(state.cards, action.card);
       return {
         ...state,
-        activeStepIndex: nextIndex,
-        timerSecondsRemaining: null,
-        timerRunning: false,
-        aiResponse: null,
-        liveAnnouncement: `Step ${String(nextIndex + 1)} of ${String(state.workspace.steps.length)}: ${effective.title}.`,
+        cards: nextCards,
+        focusedCardId: action.card.id,
+        undoStack: nextUndo,
+        liveAnnouncement: `Created ${action.card.type} card: ${action.card.title}.`,
         focusRequestCounter: state.focusRequestCounter + 1,
+      };
+    }
+
+    case 'CLOSE_CARD': {
+      if (state.locked) {
+        return { ...state, liveAnnouncement: 'Controls are locked.' };
+      }
+      const target = state.cards.find((c) => c.id === action.id);
+      if (!target) return state;
+      const nextUndo = pushUndoSnapshot(state);
+      const nextCards = state.cards.filter((c) => c.id !== action.id);
+      const nextFocused =
+        state.focusedCardId === action.id
+          ? (nextCards[nextCards.length - 1]?.id ?? null)
+          : state.focusedCardId;
+      return {
+        ...state,
+        cards: nextCards,
+        focusedCardId: nextFocused,
+        moveModeCardId: state.moveModeCardId === action.id ? null : state.moveModeCardId,
+        undoStack: nextUndo,
+        liveAnnouncement: `Closed card: ${target.title}.`,
+      };
+    }
+
+    case 'FOCUS_CARD': {
+      const exists = state.cards.some((c) => c.id === action.id);
+      if (!exists) return state;
+      const topZ = highestZIndex(state.cards);
+      return {
+        ...state,
+        focusedCardId: action.id,
+        cards: state.cards.map((c) =>
+          c.id === action.id
+            ? { ...c, layout: { ...c.layout, z: topZ + 1, collapsed: false } }
+            : c,
+        ),
+        focusRequestCounter: state.focusRequestCounter + 1,
+      };
+    }
+
+    case 'MOVE_CARD': {
+      if (state.locked) return state;
+      return {
+        ...state,
+        cards: state.cards.map((c) =>
+          c.id === action.id
+            ? {
+                ...c,
+                layout: clampCardLayout({
+                  ...c.layout,
+                  x: action.x,
+                  y: action.y,
+                }),
+              }
+            : c,
+        ),
+      };
+    }
+
+    case 'SNAP_CARD': {
+      if (state.locked) return state;
+      const coords = getSnapCoordinates(action.target);
+      return {
+        ...state,
+        cards: state.cards.map((c) =>
+          c.id === action.id
+            ? {
+                ...c,
+                layout: clampCardLayout({
+                  ...c.layout,
+                  x: coords.x,
+                  y: coords.y,
+                }),
+              }
+            : c,
+        ),
+        liveAnnouncement: `Moved card to ${action.target}.`,
+      };
+    }
+
+    case 'COLLAPSE_CARD':
+      return {
+        ...state,
+        cards: state.cards.map((c) =>
+          c.id === action.id
+            ? {
+                ...c,
+                layout: {
+                  ...c.layout,
+                  collapsed: action.collapsed ?? !c.layout.collapsed,
+                },
+              }
+            : c,
+        ),
+      };
+
+    case 'PIN_CARD':
+      return {
+        ...state,
+        cards: state.cards.map((c) =>
+          c.id === action.id
+            ? {
+                ...c,
+                layout: {
+                  ...c.layout,
+                  pinned: action.pinned ?? !c.layout.pinned,
+                },
+              }
+            : c,
+        ),
+      };
+
+    case 'RESET_LAYOUT': {
+      const isPhone = isPhoneViewport();
+      return {
+        ...state,
+        moveModeCardId: null,
+        cards: state.cards.map((card, index) => ({
+          ...card,
+          layout: {
+            ...nextCardSlot(index, isPhone),
+            pinned: card.layout.pinned,
+          },
+        })),
+        liveAnnouncement: 'Card layout reset.',
+      };
+    }
+
+    case 'CLAMP_ALL_CARDS':
+      return {
+        ...state,
+        cards: state.cards.map((card) => ({
+          ...card,
+          layout: clampCardLayout(card.layout, action.viewportW, action.viewportH),
+        })),
+      };
+
+    case 'NEXT': {
+      if (state.locked) {
+        return { ...state, liveAnnouncement: 'Controls are locked.' };
+      }
+      const target = getTargetCard(state, action.cardId);
+      if (!target || target.type !== 'steps') return state;
+      const nextIndex = Math.min(
+        target.content.steps.length - 1,
+        target.content.activeStepIndex + 1,
+      );
+      if (nextIndex === target.content.activeStepIndex) {
+        return { ...state, liveAnnouncement: 'Already on the last step.' };
+      }
+      const nextStep = target.content.steps[nextIndex];
+      return {
+        ...state,
+        focusedCardId: target.id,
+        cards: state.cards.map((c) =>
+          c.id === target.id && c.type === 'steps'
+            ? { ...c, content: { ...c.content, activeStepIndex: nextIndex } }
+            : c,
+        ),
+        liveAnnouncement: `Step ${String(nextIndex + 1)}: ${nextStep?.title ?? ''}.`,
       };
     }
 
     case 'PREV': {
-      if (!state.workspace) return state;
       if (state.locked) {
-        return {
-          ...state,
-          liveAnnouncement: 'Controls are locked. Unlock controls to move to the previous step.',
-        };
+        return { ...state, liveAnnouncement: 'Controls are locked.' };
       }
-      if (state.activeStepIndex <= 0) {
-        return {
-          ...state,
-          liveAnnouncement: 'Already on the first step.',
-        };
+      const target = getTargetCard(state, action.cardId);
+      if (!target || target.type !== 'steps') return state;
+      const prevIndex = Math.max(0, target.content.activeStepIndex - 1);
+      if (prevIndex === target.content.activeStepIndex) {
+        return { ...state, liveAnnouncement: 'Already on the first step.' };
       }
-      const prevIndex = state.activeStepIndex - 1;
-      const prevStep = state.workspace.steps[prevIndex];
-      if (!prevStep) return state;
-      const effective = resolveEffectiveStep(prevStep, state.edits);
+      const prevStep = target.content.steps[prevIndex];
       return {
         ...state,
-        activeStepIndex: prevIndex,
-        timerSecondsRemaining: null,
-        timerRunning: false,
-        aiResponse: null,
-        liveAnnouncement: `Step ${String(prevIndex + 1)} of ${String(state.workspace.steps.length)}: ${effective.title}.`,
-        focusRequestCounter: state.focusRequestCounter + 1,
+        focusedCardId: target.id,
+        cards: state.cards.map((c) =>
+          c.id === target.id && c.type === 'steps'
+            ? { ...c, content: { ...c.content, activeStepIndex: prevIndex } }
+            : c,
+        ),
+        liveAnnouncement: `Step ${String(prevIndex + 1)}: ${prevStep?.title ?? ''}.`,
       };
     }
 
     case 'DONE': {
-      if (!state.workspace) return state;
       if (state.locked) {
+        return { ...state, liveAnnouncement: 'Controls are locked.' };
+      }
+      const target = getTargetCard(state, action.cardId);
+      if (!target) return state;
+
+      if (target.type === 'steps') {
+        const idx = target.content.activeStepIndex;
+        const step = target.content.steps[idx];
+        if (!step) return state;
+        const nextUndo = pushUndoSnapshot(state);
+        const updatedSteps = target.content.steps.map((s, i) =>
+          i === idx ? { ...s, done: true } : s,
+        );
+        const nextPendingIdx = updatedSteps.findIndex((s, i) => i > idx && !s.done);
+        const nextIndex =
+          nextPendingIdx !== -1
+            ? nextPendingIdx
+            : Math.min(updatedSteps.length - 1, idx + 1);
         return {
           ...state,
-          liveAnnouncement: 'Controls are locked. Unlock controls to mark steps done.',
+          focusedCardId: target.id,
+          undoStack: nextUndo,
+          cards: state.cards.map((c) =>
+            c.id === target.id && c.type === 'steps'
+              ? { ...c, content: { steps: updatedSteps, activeStepIndex: nextIndex } }
+              : c,
+          ),
+          liveAnnouncement: `Completed step: ${step.title}.`,
         };
       }
-      const activeStep = state.workspace.steps[state.activeStepIndex];
-      if (!activeStep) return state;
 
-      if (state.completedStepIds.includes(activeStep.id)) {
+      if (target.type === 'checklist') {
+        const firstPending = target.content.items.find((item) => !item.done);
+        if (!firstPending) return { ...state, liveAnnouncement: 'All checklist items are done.' };
+        const nextUndo = pushUndoSnapshot(state);
         return {
           ...state,
-          liveAnnouncement: `${resolveEffectiveStep(activeStep, state.edits).title} is already completed.`,
+          focusedCardId: target.id,
+          undoStack: nextUndo,
+          cards: state.cards.map((c) =>
+            c.id === target.id && c.type === 'checklist'
+              ? {
+                  ...c,
+                  content: {
+                    items: c.content.items.map((item) =>
+                      item.id === firstPending.id ? { ...item, done: true } : item,
+                    ),
+                  },
+                }
+              : c,
+          ),
+          liveAnnouncement: `Checked off: ${firstPending.text}.`,
         };
       }
 
-      const nextCompleted = [...state.completedStepIds, activeStep.id];
-      const undoEntry: UndoEntry = {
-        kind: 'DONE',
-        stepId: activeStep.id,
-        previousCompletedIds: [...state.completedStepIds],
-        previousActiveIndex: state.activeStepIndex,
-      };
-      const nextIndex = findNextIncompleteIndex(
-        state.workspace,
-        nextCompleted,
-        state.activeStepIndex,
-      );
-      const allDone = nextCompleted.length === state.workspace.steps.length;
-      const effectiveDone = resolveEffectiveStep(activeStep, state.edits);
+      return state;
+    }
 
+    case 'TOGGLE_CHECK_ITEM': {
+      if (state.locked) return { ...state, liveAnnouncement: 'Controls are locked.' };
+      const target = state.cards.find((c) => c.id === action.cardId);
+      if (!target || target.type !== 'checklist') return state;
+      const nextUndo = pushUndoSnapshot(state);
       return {
         ...state,
-        completedStepIds: nextCompleted,
-        activeStepIndex: nextIndex,
-        undoStack: pushUndoEntry(state.undoStack, undoEntry),
-        timerSecondsRemaining: null,
-        timerRunning: false,
-        aiResponse: null,
-        liveAnnouncement: allDone
-          ? `Completed ${effectiveDone.title}. All ${String(state.workspace.steps.length)} steps are complete!`
-          : `Marked "${effectiveDone.title}" done. Moved to step ${String(nextIndex + 1)}.`,
-        focusRequestCounter: state.focusRequestCounter + 1,
+        undoStack: nextUndo,
+        cards: state.cards.map((c) =>
+          c.id === action.cardId && c.type === 'checklist'
+            ? {
+                ...c,
+                content: {
+                  items: c.content.items.map((item) =>
+                    item.id === action.itemId ? { ...item, done: !item.done } : item,
+                  ),
+                },
+              }
+            : c,
+        ),
       };
     }
 
-    case 'EDIT_STEP': {
-      if (!state.workspace) return state;
-      if (state.locked) {
-        return {
-          ...state,
-          liveAnnouncement: 'Controls are locked. Unlock controls to edit steps.',
-        };
-      }
-      const targetStep = state.workspace.steps.find((s) => s.id === action.id);
-      if (!targetStep) {
-        return {
-          ...state,
-          errorMessage: 'Cannot edit unknown step.',
-          liveAnnouncement: 'Cannot edit unknown step.',
-        };
-      }
-
-      const schema = action.field === 'title' ? StepTitleSchema : StepDetailSchema;
-      const parsed = schema.safeParse(action.value);
-      if (!parsed.success) {
-        const issue = parsed.error.issues[0]?.message ?? 'Invalid step text.';
-        return {
-          ...state,
-          errorMessage: issue,
-          liveAnnouncement: `Edit rejected: ${issue}`,
-        };
-      }
-
-      const currentEffective = resolveEffectiveStep(targetStep, state.edits);
-      const previousValue = currentEffective[action.field];
-      if (previousValue === parsed.data) {
-        return state;
-      }
-
-      const nextEdits = applyEditToMap(state.edits, targetStep, action.field, parsed.data);
-      const undoEntry: UndoEntry = {
-        kind: 'EDIT_STEP',
-        stepId: targetStep.id,
-        field: action.field,
-        previousValue,
-      };
-
+    case 'EDIT_NOTE': {
+      if (state.locked) return { ...state, liveAnnouncement: 'Controls are locked.' };
+      const trimmed = action.body.trim();
+      if (!trimmed) return state;
+      const target = state.cards.find((c) => c.id === action.cardId);
+      if (!target || target.type !== 'note') return state;
+      if (target.content.body === trimmed) return state;
+      const nextUndo = pushUndoSnapshot(state);
       return {
         ...state,
-        edits: nextEdits,
-        undoStack: pushUndoEntry(state.undoStack, undoEntry),
-        errorMessage: null,
-        liveAnnouncement: `Updated step ${action.field}.`,
+        undoStack: nextUndo,
+        cards: state.cards.map((c) =>
+          c.id === action.cardId && c.type === 'note'
+            ? { ...c, content: { body: trimmed.slice(0, 800) } }
+            : c,
+        ),
+        liveAnnouncement: `Updated note: ${target.title}.`,
+      };
+    }
+
+    case 'TIMER_START': {
+      if (state.locked) return { ...state, liveAnnouncement: 'Controls are locked.' };
+      const now = Date.now();
+      return {
+        ...state,
+        cards: state.cards.map((c) => {
+          if (c.id !== action.cardId || c.type !== 'timer') return c;
+          const remaining = c.content.remainingSeconds > 0 ? c.content.remainingSeconds : c.content.totalSeconds;
+          return {
+            ...c,
+            content: {
+              ...c.content,
+              remainingSeconds: remaining,
+              running: true,
+              endAtMs: now + remaining * 1000,
+            },
+          };
+        }),
+      };
+    }
+
+    case 'TIMER_PAUSE':
+      return {
+        ...state,
+        cards: state.cards.map((c) => {
+          if (c.id !== action.cardId || c.type !== 'timer' || !c.content.running) return c;
+          const rem =
+            c.content.endAtMs !== null
+              ? Math.max(0, Math.ceil((c.content.endAtMs - Date.now()) / 1000))
+              : c.content.remainingSeconds;
+          return {
+            ...c,
+            content: {
+              ...c.content,
+              remainingSeconds: rem,
+              running: false,
+              endAtMs: null,
+            },
+          };
+        }),
+      };
+
+    case 'TIMER_RESET':
+      return {
+        ...state,
+        cards: state.cards.map((c) =>
+          c.id === action.cardId && c.type === 'timer'
+            ? {
+                ...c,
+                content: {
+                  ...c.content,
+                  remainingSeconds: c.content.totalSeconds,
+                  running: false,
+                  endAtMs: null,
+                },
+              }
+            : c,
+        ),
+        liveAnnouncement: 'Timer reset.',
+      };
+
+    case 'SYNC_TIMERS': {
+      let finishedTitle: string | null = null;
+      let changed = false;
+      const nextCards = state.cards.map((card) => {
+        if (card.type !== 'timer' || !card.content.running || card.content.endAtMs === null) {
+          return card;
+        }
+        const remaining = Math.max(0, Math.ceil((card.content.endAtMs - action.nowMs) / 1000));
+        if (remaining === card.content.remainingSeconds && remaining > 0) {
+          return card;
+        }
+        changed = true;
+        if (remaining === 0) {
+          finishedTitle = card.title;
+          return {
+            ...card,
+            content: {
+              ...card.content,
+              remainingSeconds: 0,
+              running: false,
+              endAtMs: null,
+            },
+          };
+        }
+        return {
+          ...card,
+          content: {
+            ...card.content,
+            remainingSeconds: remaining,
+          },
+        };
+      });
+
+      if (!changed) return state;
+      return {
+        ...state,
+        cards: nextCards,
+        liveAnnouncement: finishedTitle ? `Timer finished: ${finishedTitle}!` : state.liveAnnouncement,
       };
     }
 
     case 'UNDO': {
-      if (!state.workspace) return state;
       if (state.locked) {
-        return {
-          ...state,
-          liveAnnouncement: 'Controls are locked. Unlock controls to undo.',
-        };
+        return { ...state, liveAnnouncement: 'Controls are locked.' };
       }
-      const lastEntry = state.undoStack[state.undoStack.length - 1];
-      if (!lastEntry) {
-        return {
-          ...state,
-          liveAnnouncement: 'Nothing to undo.',
-        };
+      const lastSnapshot = state.undoStack[state.undoStack.length - 1];
+      if (!lastSnapshot) {
+        return { ...state, liveAnnouncement: 'Nothing to undo.' };
       }
-
-      const remainingStack = state.undoStack.slice(0, -1);
-
-      if (lastEntry.kind === 'DONE') {
-        const maxIndex = Math.max(0, state.workspace.steps.length - 1);
-        const restoredIndex = Math.min(lastEntry.previousActiveIndex, maxIndex);
-        return {
-          ...state,
-          completedStepIds: [...lastEntry.previousCompletedIds],
-          activeStepIndex: restoredIndex,
-          undoStack: remainingStack,
-          liveAnnouncement: `Undid completion. Returned to step ${String(restoredIndex + 1)}.`,
-          focusRequestCounter: state.focusRequestCounter + 1,
-        };
-      }
-
-      const targetStep = state.workspace.steps.find((s) => s.id === lastEntry.stepId);
-      if (!targetStep) {
-        return {
-          ...state,
-          undoStack: remainingStack,
-          liveAnnouncement: 'Undid previous action.',
-        };
-      }
-      const nextEdits = applyEditToMap(
-        state.edits,
-        targetStep,
-        lastEntry.field,
-        lastEntry.previousValue,
-      );
       return {
         ...state,
-        edits: nextEdits,
-        undoStack: remainingStack,
-        liveAnnouncement: `Undid edit to step ${lastEntry.field}.`,
+        cards: lastSnapshot.cards,
+        focusedCardId: lastSnapshot.focusedCardId,
+        undoStack: state.undoStack.slice(0, -1),
+        liveAnnouncement: 'Undid last card change.',
       };
     }
 
     case 'READ': {
-      if (!state.workspace) return state;
-      const activeStep = state.workspace.steps[state.activeStepIndex];
-      if (!activeStep) return state;
-      const effective = resolveEffectiveStep(activeStep, state.edits);
+      const target = getTargetCard(state, action.cardId);
+      if (!target) {
+        return { ...state, liveAnnouncement: 'No active card to read.' };
+      }
       return {
         ...state,
-        liveAnnouncement: `Step ${String(state.activeStepIndex + 1)}: ${effective.title}. ${effective.detail}`,
+        liveAnnouncement: describeCardForSpeech(target),
       };
     }
 
     case 'ASK_AI': {
-      if (!state.workspace) return state;
+      const target = getTargetCard(state);
       return {
         ...state,
-        pendingAskAi: { mode: action.mode },
-        liveAnnouncement: `Confirm AI ${action.mode} request or cancel.`,
+        pendingAskAi: { mode: action.mode, cardId: target?.id ?? null },
+        liveAnnouncement: 'Confirm sending request to Gemini or cancel.',
       };
     }
 
-    case 'CONFIRM': {
+    case 'CONFIRM':
       if (!state.pendingAskAi) return state;
       return {
         ...state,
         confirmSignalCounter: state.confirmSignalCounter + 1,
       };
-    }
 
-    case 'CANCEL': {
+    case 'CANCEL':
       if (!state.pendingAskAi) return state;
       return {
         ...state,
         pendingAskAi: null,
         liveAnnouncement: 'AI request cancelled.',
       };
-    }
 
-    case 'SET_AI_RESPONSE':
+    case 'APPLY_AGENT_OPERATIONS': {
+      const isPhone = isPhoneViewport();
+      let nextCards = [...state.cards];
+      let nextFocused = state.focusedCardId;
+      const nextUndo = action.operations.some(
+        (op) =>
+          op.op === 'create_steps' ||
+          op.op === 'create_checklist' ||
+          op.op === 'create_note' ||
+          op.op === 'create_timer' ||
+          op.op === 'close_card',
+      )
+        ? pushUndoSnapshot(state)
+        : state.undoStack;
+
+      let seed = 1;
+      for (const op of action.operations) {
+        if (op.op === 'focus_card') {
+          if (nextCards.some((c) => c.id === op.id)) {
+            nextFocused = op.id;
+            const topZ = highestZIndex(nextCards);
+            nextCards = nextCards.map((c) =>
+              c.id === op.id ? { ...c, layout: { ...c.layout, z: topZ + 1, collapsed: false } } : c,
+            );
+          }
+          continue;
+        }
+        if (op.op === 'close_card') {
+          nextCards = nextCards.filter((c) => c.id !== op.id);
+          if (nextFocused === op.id) {
+            nextFocused = nextCards[nextCards.length - 1]?.id ?? null;
+          }
+          continue;
+        }
+        if (op.op === 'read_card') {
+          if (nextCards.some((c) => c.id === op.id)) {
+            nextFocused = op.id;
+          }
+          continue;
+        }
+        const created = materializeAgentOperation(op, nextCards, seed, isPhone);
+        seed += 1;
+        if (created) {
+          nextCards = insertCardWithCap(nextCards, created);
+          nextFocused = created.id;
+        }
+      }
+
+      const nextTurns: AgentTurn[] = [
+        ...state.recentTurns,
+        { role: 'assistant', text: action.say.slice(0, MAX_RECENT_TURN_LENGTH) },
+      ].slice(-MAX_RECENT_TURNS);
+
       return {
         ...state,
         pendingAskAi: null,
-        aiResponse: action.reply,
-        liveAnnouncement: `${action.reply.title} ready.`,
-      };
-
-    case 'USE_OFFLINE_ASSIST': {
-      if (!state.workspace) return state;
-      const activeStep = state.workspace.steps[state.activeStepIndex];
-      if (!activeStep) return state;
-      const effective = resolveEffectiveStep(activeStep, state.edits);
-      const reply = buildOfflineAssistReply(action.mode, effective, state.workspace.title);
-      return {
-        ...state,
-        pendingAskAi: null,
-        aiResponse: reply,
-        liveAnnouncement: `${reply.title} ready.`,
+        cards: nextCards,
+        focusedCardId: nextFocused,
+        undoStack: nextUndo,
+        recentTurns: nextTurns,
+        lastAgentSay: action.say,
+        liveAnnouncement: action.say,
+        focusRequestCounter: state.focusRequestCounter + 1,
       };
     }
 
-    case 'CLOSE_AI_PANEL':
+    case 'SUBMIT_MESSAGE':
       return {
         ...state,
-        aiResponse: null,
-      };
-
-    case 'SET_TIMER': {
-      if (!state.workspace) return state;
-      if (state.locked) {
-        return {
-          ...state,
-          liveAnnouncement: 'Controls are locked. Unlock controls to set a timer.',
-        };
-      }
-      const parsed = TimerSecondsSchema.safeParse(action.seconds);
-      if (!parsed.success) {
-        const msg = parsed.error.issues[0]?.message ?? 'Invalid timer duration.';
-        return {
-          ...state,
-          errorMessage: msg,
-          liveAnnouncement: msg,
-        };
-      }
-      return {
-        ...state,
-        timerSecondsRemaining: parsed.data,
-        timerRunning: true,
-        errorMessage: null,
-        liveAnnouncement: `Step timer started for ${String(parsed.data)} seconds.`,
-      };
-    }
-
-    case 'TOGGLE_TIMER_RUNNING': {
-      if (state.timerSecondsRemaining === null || state.timerSecondsRemaining <= 0) {
-        return state;
-      }
-      const nextRunning = !state.timerRunning;
-      return {
-        ...state,
-        timerRunning: nextRunning,
-        liveAnnouncement: nextRunning ? 'Timer resumed.' : 'Timer paused.',
-      };
-    }
-
-    case 'TICK_TIMER': {
-      if (!state.timerRunning || state.timerSecondsRemaining === null) {
-        return state;
-      }
-      if (state.timerSecondsRemaining <= 1) {
-        return {
-          ...state,
-          timerSecondsRemaining: 0,
-          timerRunning: false,
-          liveAnnouncement: 'Step timer finished!',
-        };
-      }
-      return {
-        ...state,
-        timerSecondsRemaining: state.timerSecondsRemaining - 1,
-      };
-    }
-
-    case 'CLEAR_TIMER':
-      return {
-        ...state,
-        timerSecondsRemaining: null,
-        timerRunning: false,
-        liveAnnouncement: 'Timer cleared.',
+        recentTurns: [
+          ...state.recentTurns,
+          { role: 'user', text: action.message.trim().slice(0, MAX_RECENT_TURN_LENGTH) },
+        ].slice(-MAX_RECENT_TURNS),
       };
   }
 }
 
 export interface WorkspaceContextValue {
   state: WorkspaceState;
-  activeStep: EffectiveStep | null;
-  effectiveSteps: EffectiveStep[];
+  focusedCard: Card | null;
   dispatchAction: ActionDispatcher;
   dispatchSystem: React.Dispatch<WorkspaceSystemAction>;
+  speakText: (text: string, lang?: AgentLang) => void;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
-function speakPlainText(text: string, language: 'en' | 'hi' = 'en'): string | null {
+export function speakPlainText(text: string, language: AgentLang = 'en'): string | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    return 'Speech synthesis is not supported in this browser; step text is shown on screen.';
+    return null;
   }
   const targetLang = language === 'hi' ? 'hi-IN' : 'en-US';
   const langPrefix = language === 'hi' ? 'hi' : 'en';
 
   try {
-    const voices = typeof window.speechSynthesis.getVoices === 'function'
-      ? window.speechSynthesis.getVoices()
-      : [];
+    const voices =
+      typeof window.speechSynthesis.getVoices === 'function'
+        ? window.speechSynthesis.getVoices()
+        : [];
     const hasMatchingVoice =
       voices.length === 0 ||
       voices.some((voice) => voice.lang.toLowerCase().startsWith(langPrefix));
@@ -879,11 +1151,11 @@ function speakPlainText(text: string, language: 'en' | 'hi' = 'en'): string | nu
     window.speechSynthesis.speak(utterance);
 
     if (!hasMatchingVoice) {
-      return `No ${language === 'hi' ? 'Hindi' : 'English'} speech synthesis voice was found in this browser; reading with fallback or screen display.`;
+      return `No ${language === 'hi' ? 'Hindi' : 'English'} speech synthesis voice found; showing text on screen.`;
     }
     return null;
   } catch {
-    return 'Speech synthesis could not play audio in this browser; step text is shown on screen.';
+    return null;
   }
 }
 
@@ -904,72 +1176,95 @@ export function WorkspaceProvider({
     savePersistedState(state, initialStorage);
   }, [
     state.hasConsented,
-    state.workspace,
-    state.activeStepIndex,
-    state.completedStepIds,
-    state.edits,
+    state.cards,
+    state.focusedCardId,
     state.undoStack,
     state.locked,
-    state.inputMode,
+    state.language,
     state.preferences,
+    state.recentTurns,
     initialStorage,
     state,
   ]);
 
+  const hasRunningTimer = state.cards.some((c) => c.type === 'timer' && c.content.running);
+
   useEffect(() => {
-    if (!state.timerRunning) {
+    if (!hasRunningTimer) {
       return;
     }
     const intervalId = window.setInterval(() => {
-      dispatch({ type: 'TICK_TIMER' });
-    }, 1000);
+      dispatch({ type: 'SYNC_TIMERS', nowMs: Date.now() });
+    }, 500);
     return () => {
       window.clearInterval(intervalId);
     };
-  }, [state.timerRunning]);
+  }, [hasRunningTimer]);
 
-  const effectiveSteps = useMemo<EffectiveStep[]>(() => {
-    if (!state.workspace) return [];
-    return state.workspace.steps.map((step) => resolveEffectiveStep(step, state.edits));
-  }, [state.workspace, state.edits]);
+  useEffect(() => {
+    const handleResize = (): void => {
+      dispatch({
+        type: 'CLAMP_ALL_CARDS',
+        viewportW: window.innerWidth,
+        viewportH: window.innerHeight,
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('resize', handleResize);
+    };
+  }, []);
 
-  const activeStep = effectiveSteps[state.activeStepIndex] ?? null;
+  const focusedCard = useMemo<Card | null>(() => {
+    return getTargetCard(state);
+  }, [state]);
+
+  const speakText = useCallback(
+    (text: string, lang: AgentLang = state.language) => {
+      const notice = speakPlainText(text, lang);
+      if (notice) {
+        dispatch({ type: 'ANNOUNCE', message: notice });
+      }
+    },
+    [state.language],
+  );
 
   const dispatchAction = useMemo<ActionDispatcher>(
     () =>
       createActionDispatcher((action: Action, source: InputSource) => {
         dispatch({ type: 'RECORD_ACTION_SOURCE', source });
         dispatch(action);
-        if (action.type === 'READ' && activeStep) {
-          const lang = state.workspace?.language ?? 'en';
-          const voiceNotice = speakPlainText(
-            `Step ${String(state.activeStepIndex + 1)}: ${activeStep.title}. ${activeStep.detail}`,
-            lang,
-          );
-          if (voiceNotice) {
-            dispatch({ type: 'ANNOUNCE', message: voiceNotice });
+        if (action.type === 'READ') {
+          const target = getTargetCard(state, action.cardId);
+          if (target) {
+            speakText(describeCardForSpeech(target));
           }
+        } else if (action.type === 'APPLY_AGENT_OPERATIONS') {
+          speakText(action.say);
         }
       }),
-    [activeStep, state.activeStepIndex, state.workspace?.language],
+    [state, speakText],
   );
 
-  const dispatchSystem = useCallback((action: WorkspaceSystemAction) => {
-    if (action.type === 'RESET_ALL') {
-      clearPersistedState(initialStorage);
-    }
-    dispatch(action);
-  }, [initialStorage]);
+  const dispatchSystem = useCallback(
+    (action: WorkspaceSystemAction) => {
+      if (action.type === 'RESET_ALL') {
+        clearPersistedState(initialStorage);
+      }
+      dispatch(action);
+    },
+    [initialStorage],
+  );
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
       state,
-      activeStep,
-      effectiveSteps,
+      focusedCard,
       dispatchAction,
       dispatchSystem,
+      speakText,
     }),
-    [state, activeStep, effectiveSteps, dispatchAction, dispatchSystem],
+    [state, focusedCard, dispatchAction, dispatchSystem, speakText],
   );
 
   return React.createElement(WorkspaceContext.Provider, { value }, children);
