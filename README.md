@@ -109,6 +109,8 @@ npm run verify        # Run lint, typecheck, test:coverage, build, npm audit --o
 
 ## Security, Privacy & Accessibility
 
+- Performance, bundle splitting, and audit report: [docs/PERFORMANCE.md](docs/PERFORMANCE.md)
+- System architecture and code conventions: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Security policy, key rotation, and MediaPipe model-URL CSP trade-off: [SECURITY.md](SECURITY.md)
 - Threat model covering 10 threat areas: [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md)
 - Accessibility design, dragging alternatives, and manual checklists: [docs/ACCESSIBILITY.md](docs/ACCESSIBILITY.md)
@@ -135,9 +137,11 @@ Deploy to Vercel (`vercel.json` enforces CSP, `Permissions-Policy`, `X-Content-T
 
 | Criterion | Implementation Evidence |
 | --- | --- |
-| 1. Camera-First 4-Layer UI & Floating Cards | `src/App.tsx`, `src/components/FloatingCard.tsx`, `src/components/BottomDock.tsx`, `src/components/CameraConsentDialog.tsx`, `src/index.css` |
-| 2. Single Action Pipeline & Versioned Card Store | `src/lib/actions.ts`, `src/lib/schemas.ts`, `src/store/workspaceStore.ts`, `src/lib/sampleWorkspaces.ts`, `src/hooks/useKeyboardControl.ts` |
-| 3. On-Device Vision, Hand Lines & Pinch-Drag | `src/lib/handGeometry.ts`, `src/lib/gestureEngine.ts`, `src/lib/visionClient.ts`, `src/hooks/useGestureLoop.ts`, `scripts/copy-mediapipe-wasm.mjs` |
+| 1. Camera-First 4-Layer UI & Floating Cards | `src/App.tsx`, `src/components/FloatingCard.tsx`, `src/components/CardBody.tsx`, `src/components/BottomDock.tsx`, `src/components/TopHud.tsx`, `src/components/HandOverlay.tsx`, `src/components/CameraConsentDialog.tsx`, `src/index.css` |
+| 2. Single Action Pipeline & Versioned Card Store | `src/lib/actions.ts`, `src/lib/schemas.ts`, `src/lib/cardLayout.ts`, `src/lib/cardPersistence.ts`, `src/lib/cardReducer.ts`, `src/store/workspaceStore.ts`, `src/lib/sampleWorkspaces.ts`, `src/hooks/useKeyboardControl.ts` |
+| 3. On-Device Vision, Hand Lines & Pinch-Drag | `src/lib/handGeometry.ts`, `src/lib/handRenderer.ts`, `src/lib/gestureEngine.ts`, `src/lib/visionClient.ts`, `src/hooks/useGestureLoop.ts`, `scripts/copy-mediapipe-wasm.mjs` |
 | 4. Secure Server-Side Agent & Allowlist | `src/lib/agentSchema.ts`, `src/lib/apiClient.ts`, `api/_lib/handler.ts`, `api/_lib/gemini.ts`, `api/_lib/prompts.ts`, `api/_lib/rateLimit.ts`, `api/agent.ts`, `api/health.ts`, `vercel.json` |
-| 5. Accessibility, Bilingual Voice & Themes | `src/lib/commandParser.ts`, `src/hooks/useSpeech.ts`, `src/lib/themeContrast.ts`, `src/components/SettingsModal.tsx`, `src/components/AskAiDialog.tsx`, `docs/ACCESSIBILITY.md` |
-| 6. Verification, Repo Size & Threat Docs | `tests/gestureEngine.test.ts`, `tests/handGeometry.test.ts`, `tests/commandParser.test.ts`, `tests/schemas.test.ts`, `tests/api.agent.test.ts`, `tests/cardStore.test.ts`, `tests/accessibility.test.tsx`, `SECURITY.md`, `docs/THREAT_MODEL.md`, `scripts/check-scorecard.mjs`, `scripts/check-repo-size.mjs` |
+| 5. Accessibility, Bilingual Voice & Themes | `src/lib/commandParser.ts`, `src/hooks/useSpeech.ts`, `src/hooks/useDialogFocusTrap.ts`, `src/lib/themeContrast.ts`, `src/components/SettingsModal.tsx`, `src/components/AskAiDialog.tsx`, `docs/ACCESSIBILITY.md` |
+| 6. Verification, Repo Size & Threat Docs | `tests/gestureEngine.test.ts`, `tests/handGeometry.test.ts`, `tests/commandParser.test.ts`, `tests/schemas.test.ts`, `tests/api.agent.test.ts`, `tests/cardStore.test.ts`, `tests/accessibility.test.tsx`, `src/App.test.tsx`, `SECURITY.md`, `docs/THREAT_MODEL.md`, `scripts/check-scorecard.mjs`, `scripts/check-repo-size.mjs` |
+| 7. Efficiency (Bundle Splitting, Refs, Pruning) | `docs/PERFORMANCE.md`, `src/store/workspaceStore.ts`, `src/lib/handRenderer.ts`, `src/hooks/useGestureLoop.ts`, `api/_lib/handler.ts`, `api/_lib/rateLimit.ts` |
+| 8. Code Quality (Modularity, Typing, Conventions) | `docs/ARCHITECTURE.md`, `src/lib/assertNever.ts`, `src/hooks/useDialogFocusTrap.ts`, `src/lib/cardLayout.ts`, `src/lib/cardPersistence.ts`, `src/lib/cardReducer.ts`, `eslint.config.js`, `.prettierrc` |
