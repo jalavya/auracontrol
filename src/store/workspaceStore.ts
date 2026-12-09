@@ -858,16 +858,32 @@ export interface WorkspaceContextValue {
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
 
-function speakPlainText(text: string): void {
+function speakPlainText(text: string, language: 'en' | 'hi' = 'en'): string | null {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-    return;
+    return 'Speech synthesis is not supported in this browser; step text is shown on screen.';
   }
+  const targetLang = language === 'hi' ? 'hi-IN' : 'en-US';
+  const langPrefix = language === 'hi' ? 'hi' : 'en';
+
   try {
+    const voices = typeof window.speechSynthesis.getVoices === 'function'
+      ? window.speechSynthesis.getVoices()
+      : [];
+    const hasMatchingVoice =
+      voices.length === 0 ||
+      voices.some((voice) => voice.lang.toLowerCase().startsWith(langPrefix));
+
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = targetLang;
     window.speechSynthesis.speak(utterance);
+
+    if (!hasMatchingVoice) {
+      return `No ${language === 'hi' ? 'Hindi' : 'English'} speech synthesis voice was found in this browser; reading with fallback or screen display.`;
+    }
+    return null;
   } catch {
-    // Browser speech synthesis may be blocked without user gesture.
+    return 'Speech synthesis could not play audio in this browser; step text is shown on screen.';
   }
 }
 
@@ -925,10 +941,17 @@ export function WorkspaceProvider({
         dispatch({ type: 'RECORD_ACTION_SOURCE', source });
         dispatch(action);
         if (action.type === 'READ' && activeStep) {
-          speakPlainText(`Step ${String(state.activeStepIndex + 1)}: ${activeStep.title}. ${activeStep.detail}`);
+          const lang = state.workspace?.language ?? 'en';
+          const voiceNotice = speakPlainText(
+            `Step ${String(state.activeStepIndex + 1)}: ${activeStep.title}. ${activeStep.detail}`,
+            lang,
+          );
+          if (voiceNotice) {
+            dispatch({ type: 'ANNOUNCE', message: voiceNotice });
+          }
         }
       }),
-    [activeStep, state.activeStepIndex],
+    [activeStep, state.activeStepIndex, state.workspace?.language],
   );
 
   const dispatchSystem = useCallback((action: WorkspaceSystemAction) => {

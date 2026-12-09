@@ -23,6 +23,7 @@ import type { WorkspaceState, WorkspaceSystemAction } from '../store/workspaceSt
 import { CameraHud } from './CameraHud';
 import { GoalForm } from './GoalForm';
 import { StepCard } from './StepCard';
+import { VoiceHud } from './VoiceHud';
 
 export interface WorkspaceViewProps {
   state: WorkspaceState;
@@ -512,6 +513,14 @@ export function WorkspaceView({
             dispatchAction={dispatchAction}
             onAnnounce={(message) => {
               dispatchSystem({ type: 'ANNOUNCE', message });
+            }}
+          />
+
+          <VoiceHud
+            isListening={state.isListening}
+            dispatchAction={dispatchAction}
+            onListeningChange={(listening, announcement) => {
+              dispatchSystem({ type: 'SET_LISTENING', listening, announcement });
             }}
           />
         </div>
