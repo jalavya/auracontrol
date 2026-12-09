@@ -99,19 +99,6 @@ export function WorkspaceView({
   if (!state.workspace || !activeStep) {
     return (
       <div className="mx-auto max-w-3xl space-y-6">
-        <GoalForm
-          onWorkspaceCreated={(workspace) => {
-            dispatchSystem({ type: 'SET_WORKSPACE', workspace });
-            setGoalFormOpen(false);
-          }}
-          onFallbackToSample={() => {
-            const firstId = SAMPLE_WORKSPACES[0]?.id;
-            if (firstId) {
-              dispatchSystem({ type: 'LOAD_SAMPLE', sampleId: firstId });
-            }
-          }}
-        />
-
         <section
           aria-labelledby="empty-workspace-heading"
           className="aura-surface rounded-2xl p-6 sm:p-8 space-y-5"
@@ -121,8 +108,8 @@ export function WorkspaceView({
               No Workspace Active
             </h1>
             <p className="text-base" style={{ color: 'var(--text-secondary)' }}>
-              Generate a plan above or load one of the Demo Mode sample workspaces below to practice
-              navigation, inline editing, timers, and accessibility preferences.
+              Load one of the Demo Mode sample workspaces below or create a new AI plan from a goal
+              to practice navigation, inline editing, timers, and accessibility preferences.
             </p>
           </div>
 
@@ -142,6 +129,19 @@ export function WorkspaceView({
             ))}
           </div>
         </section>
+
+        <GoalForm
+          onWorkspaceCreated={(workspace) => {
+            dispatchSystem({ type: 'SET_WORKSPACE', workspace });
+            setGoalFormOpen(false);
+          }}
+          onFallbackToSample={() => {
+            const firstId = SAMPLE_WORKSPACES[0]?.id;
+            if (firstId) {
+              dispatchSystem({ type: 'LOAD_SAMPLE', sampleId: firstId });
+            }
+          }}
+        />
       </div>
     );
   }
@@ -507,22 +507,24 @@ export function WorkspaceView({
             </ol>
           </nav>
 
-          <CameraHud
-            locked={state.locked}
-            isConfirmationOpen={state.pendingAskAi !== null}
-            dispatchAction={dispatchAction}
-            onAnnounce={(message) => {
-              dispatchSystem({ type: 'ANNOUNCE', message });
-            }}
-          />
+          <aside aria-label="Hands-free gesture and voice controls" className="space-y-4">
+            <CameraHud
+              locked={state.locked}
+              isConfirmationOpen={state.pendingAskAi !== null}
+              dispatchAction={dispatchAction}
+              onAnnounce={(message) => {
+                dispatchSystem({ type: 'ANNOUNCE', message });
+              }}
+            />
 
-          <VoiceHud
-            isListening={state.isListening}
-            dispatchAction={dispatchAction}
-            onListeningChange={(listening, announcement) => {
-              dispatchSystem({ type: 'SET_LISTENING', listening, announcement });
-            }}
-          />
+            <VoiceHud
+              isListening={state.isListening}
+              dispatchAction={dispatchAction}
+              onListeningChange={(listening, announcement) => {
+                dispatchSystem({ type: 'SET_LISTENING', listening, announcement });
+              }}
+            />
+          </aside>
         </div>
       </div>
     </div>

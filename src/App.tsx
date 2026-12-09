@@ -36,6 +36,21 @@ function useResolvedTheme(preference: 'light' | 'dark' | 'system'): 'light' | 'd
   return preference;
 }
 
+function useDebouncedAnnouncement(value: string, delayMs = 150): string {
+  const [debounced, setDebounced] = useState(value);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebounced(value);
+    }, delayMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [value, delayMs]);
+
+  return debounced;
+}
+
 function AuraControlShell(): ReactElement {
   const { state, activeStep, effectiveSteps, dispatchAction, dispatchSystem } = useWorkspace();
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -43,6 +58,7 @@ function AuraControlShell(): ReactElement {
   const [aiError, setAiError] = useState<string | null>(null);
   const aiAbortRef = useRef<AbortController | null>(null);
   const resolvedTheme = useResolvedTheme(state.preferences.theme);
+  const debouncedAnnouncement = useDebouncedAnnouncement(state.liveAnnouncement);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -176,7 +192,7 @@ function AuraControlShell(): ReactElement {
         </div>
       </header>
 
-      <main id="main-content" className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 space-y-4">
+      <main id="main-content" tabIndex={-1} className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 py-6 space-y-4">
         {state.storageNotice ? (
           <div
             role="alert"
@@ -234,7 +250,7 @@ function AuraControlShell(): ReactElement {
         )}
 
         <div aria-live="polite" aria-atomic="true" className="sr-only">
-          {state.liveAnnouncement}
+          {debouncedAnnouncement}
         </div>
       </main>
 
