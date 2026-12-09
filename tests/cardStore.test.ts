@@ -10,8 +10,10 @@ import {
   createInitialPersistedState,
   createInitialWorkspaceState,
   createStateFromPersisted,
+  describeCardForSpeech,
   loadPersistedState,
   savePersistedState,
+  summarizeCardForAgent,
   useWorkspace,
   workspaceReducer,
 } from '../src/store/workspaceStore';
@@ -128,6 +130,78 @@ describe('cardStore reducer, layout clamping, cap of 8, and v2 persistence', () 
     expect(state.locked).toBe(true);
     const blocked = workspaceReducer(state, { type: 'PREV' });
     expect(blocked.cards[0]?.type === 'steps' ? blocked.cards[0].content.activeStepIndex : -1).toBe(1);
+  });
+
+  it('handles APPLY_AGENT_OPERATIONS, checklist, timers, snap/collapse/pin/reset, and speech summaries', () => {
+    let state = makeState();
+
+    state = workspaceReducer(state, {
+      type: 'APPLY_AGENT_OPERATIONS',
+      say: 'Created all four card types.',
+      operations: [
+        {
+          op: 'create_steps',
+          title: 'Cook Rice',
+          steps: [
+            { title: 'Rinse rice', detail: 'Rinse twice in cold water.' },
+            { title: 'Boil water', detail: 'Bring pot to boil.', durationMin: 5 },
+            { title: 'Simmer covered', detail: 'Simmer on low heat for 15 minutes.' },
+          ],
+        },
+        { op: 'create_checklist', title: 'Ingredients', items: ['Rice', 'Water'] },
+        { op: 'create_note', title: 'Tip', body: 'Let rest 5 minutes.' },
+        { op: 'create_timer', title: 'Rest Timer', seconds: 30 },
+      ],
+    });
+    expect(state.cards).toHaveLength(4);
+    expect(state.lastAgentSay).toBe('Created all four card types.');
+
+    const checklist = state.cards.find((c) => c.type === 'checklist');
+    const note = state.cards.find((c) => c.type === 'note');
+    const timer = state.cards.find((c) => c.type === 'timer');
+    expect(checklist && note && timer).toBeTruthy();
+    if (!checklist || !note || !timer) return;
+
+    // Summaries and speech descriptions
+    for (const c of state.cards) {
+      expect(summarizeCardForAgent(c).length).toBeGreaterThan(0);
+      expect(describeCardForSpeech(c).length).toBeGreaterThan(0);
+    }
+
+    // Checklist toggle + DONE on checklist
+    const firstId = checklist.content.items[0]?.id ?? '';
+    state = workspaceReducer(state, { type: 'TOGGLE_CHECK_ITEM', cardId: checklist.id, itemId: firstId });
+    state = workspaceReducer(state, { type: 'DONE', cardId: checklist.id });
+
+    // Timer start, sync countdown, finish announcement, pause, reset
+    state = workspaceReducer(state, { type: 'TIMER_START', cardId: timer.id });
+    const startedTimer = state.cards.find((c) => c.id === timer.id);
+    const endAt = startedTimer?.type === 'timer' ? (startedTimer.content.endAtMs ?? Date.now()) : Date.now();
+    state = workspaceReducer(state, { type: 'SYNC_TIMERS', nowMs: endAt - 10_000 });
+    state = workspaceReducer(state, { type: 'SYNC_TIMERS', nowMs: endAt + 100 });
+    expect(state.liveAnnouncement).toContain('Timer finished');
+    state = workspaceReducer(state, { type: 'TIMER_PAUSE', cardId: timer.id });
+    state = workspaceReducer(state, { type: 'TIMER_RESET', cardId: timer.id });
+
+    // Snap, collapse, pin, focus, read, ask ai confirm/cancel, reset layout
+    state = workspaceReducer(state, { type: 'SNAP_CARD', id: note.id, target: 'top-right' });
+    state = workspaceReducer(state, { type: 'COLLAPSE_CARD', id: note.id });
+    state = workspaceReducer(state, { type: 'PIN_CARD', id: note.id });
+    state = workspaceReducer(state, { type: 'FOCUS_CARD', id: note.id });
+    state = workspaceReducer(state, { type: 'READ', cardId: note.id });
+    expect(state.liveAnnouncement).toContain('Tip');
+
+    state = workspaceReducer(state, { type: 'ASK_AI', mode: 'explain' });
+    state = workspaceReducer(state, { type: 'CONFIRM' });
+    expect(state.confirmSignalCounter).toBe(1);
+    state = workspaceReducer(state, { type: 'CANCEL' });
+    expect(state.pendingAskAi).toBeNull();
+
+    state = workspaceReducer(state, { type: 'SET_LANGUAGE', language: 'hi' });
+    expect(state.language).toBe('hi');
+    state = workspaceReducer(state, { type: 'RESET_LAYOUT' });
+    state = workspaceReducer(state, { type: 'RESET_ALL' });
+    expect(state.cards).toEqual([]);
   });
 
   it('discards corrupt data and version 1 localStorage with a notice', () => {

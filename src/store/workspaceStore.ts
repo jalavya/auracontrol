@@ -951,18 +951,22 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
     case 'SYNC_TIMERS': {
       let finishedTitle: string | null = null;
       let changed = false;
-      const nextCards = state.cards.map((card) => {
+      const nextCards: Card[] = [];
+
+      for (const card of state.cards) {
         if (card.type !== 'timer' || !card.content.running || card.content.endAtMs === null) {
-          return card;
+          nextCards.push(card);
+          continue;
         }
         const remaining = Math.max(0, Math.ceil((card.content.endAtMs - action.nowMs) / 1000));
         if (remaining === card.content.remainingSeconds && remaining > 0) {
-          return card;
+          nextCards.push(card);
+          continue;
         }
         changed = true;
         if (remaining === 0) {
           finishedTitle = card.title;
-          return {
+          nextCards.push({
             ...card,
             content: {
               ...card.content,
@@ -970,16 +974,17 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
               running: false,
               endAtMs: null,
             },
-          };
+          });
+        } else {
+          nextCards.push({
+            ...card,
+            content: {
+              ...card.content,
+              remainingSeconds: remaining,
+            },
+          });
         }
-        return {
-          ...card,
-          content: {
-            ...card.content,
-            remainingSeconds: remaining,
-          },
-        };
-      });
+      }
 
       if (!changed) return state;
       return {
@@ -1057,10 +1062,14 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
         : state.undoStack;
 
       let seed = 1;
+      let explicitFocusId: string | null = null;
+      let createdStepsId: string | null = null;
+      let lastCreatedId: string | null = null;
+
       for (const op of action.operations) {
         if (op.op === 'focus_card') {
           if (nextCards.some((c) => c.id === op.id)) {
-            nextFocused = op.id;
+            explicitFocusId = op.id;
             const topZ = highestZIndex(nextCards);
             nextCards = nextCards.map((c) =>
               c.id === op.id ? { ...c, layout: { ...c.layout, z: topZ + 1, collapsed: false } } : c,
@@ -1077,7 +1086,7 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
         }
         if (op.op === 'read_card') {
           if (nextCards.some((c) => c.id === op.id)) {
-            nextFocused = op.id;
+            explicitFocusId = op.id;
           }
           continue;
         }
@@ -1085,9 +1094,14 @@ export function workspaceReducer(state: WorkspaceState, action: StoreAction): Wo
         seed += 1;
         if (created) {
           nextCards = insertCardWithCap(nextCards, created);
-          nextFocused = created.id;
+          lastCreatedId = created.id;
+          if (created.type === 'steps' && !createdStepsId) {
+            createdStepsId = created.id;
+          }
         }
       }
+
+      nextFocused = explicitFocusId ?? createdStepsId ?? lastCreatedId ?? nextFocused;
 
       const assistantTurn: AgentTurn = {
         role: 'assistant',

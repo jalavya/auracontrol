@@ -3,7 +3,6 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  Loader2,
   Lock,
   Mic,
   MicOff,
@@ -210,11 +209,7 @@ export function BottomDock({
               disabled={!draft.trim()}
               className="aura-btn-primary min-h-11 inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
-              {agentLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-              ) : (
-                <Send className="h-4 w-4" aria-hidden="true" />
-              )}
+              <Send className="h-4 w-4" aria-hidden="true" />
               <span>Send</span>
             </button>
           )}

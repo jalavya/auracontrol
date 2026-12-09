@@ -16,11 +16,12 @@ describe('AuraControl App integration', () => {
     expect(screen.getByRole('heading', { name: /Focus Sprint Timer/i })).toBeInTheDocument();
 
     // Advance step and mark done using dock buttons
-    await user.click(screen.getByRole('button', { name: /^Next$/i }));
+    const dock = screen.getByRole('region', { name: /Workspace controls and agent dock/i });
+    await user.click(within(dock).getByRole('button', { name: /^Next$/i }));
     expect(screen.getByText(/^Step 2 of 4$/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /^Done$/i }));
-    await user.click(screen.getByRole('button', { name: /^Undo$/i }));
+    await user.click(within(dock).getByRole('button', { name: /^Done$/i }));
+    await user.click(within(dock).getByRole('button', { name: /^Undo$/i }));
     expect(screen.getByText(/^Step 2 of 4$/)).toBeInTheDocument();
   });
 

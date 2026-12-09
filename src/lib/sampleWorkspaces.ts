@@ -147,14 +147,15 @@ export const DEMO_SCENARIOS: readonly DemoScenario[] = [
 
 export function matchDemoResponse(message: string): AgentResponse {
   const lower = message.toLowerCase();
-  if (lower.includes('study') || lower.includes('recall') || lower.includes('exam') || lower.includes('read')) {
-    return DEMO_SCENARIOS[1]!.response;
+  const [cooking, study, repair] = DEMO_SCENARIOS;
+  if (study && (lower.includes('study') || lower.includes('recall') || lower.includes('exam') || lower.includes('read'))) {
+    return study.response;
   }
-  if (lower.includes('fix') || lower.includes('repair') || lower.includes('faucet') || lower.includes('leak')) {
-    return DEMO_SCENARIOS[2]!.response;
+  if (repair && (lower.includes('fix') || lower.includes('repair') || lower.includes('faucet') || lower.includes('leak'))) {
+    return repair.response;
   }
-  if (lower.includes('cook') || lower.includes('pasta') || lower.includes('recipe') || lower.includes('tea')) {
-    return DEMO_SCENARIOS[0]!.response;
+  if (cooking && (lower.includes('cook') || lower.includes('pasta') || lower.includes('recipe') || lower.includes('tea'))) {
+    return cooking.response;
   }
 
   return AgentResponseSchema.parse({

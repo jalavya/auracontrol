@@ -164,11 +164,6 @@ export function FloatingCard({
       tabIndex={-1}
       data-card-id={card.id}
       aria-label={card.title}
-      onMouseDown={() => {
-        if (!isFocused) {
-          dispatchAction({ type: 'FOCUS_CARD', id: card.id }, 'touch');
-        }
-      }}
       style={{
         left: `${String(card.layout.x * 100)}%`,
         top: `${String(card.layout.y * 100)}%`,
@@ -210,7 +205,17 @@ export function FloatingCard({
               </span>
             ) : null}
           </div>
-          <h2 className="truncate text-sm font-bold mt-0.5">{card.title}</h2>
+          <h2 className="truncate text-sm font-bold mt-0.5">
+            <button
+              type="button"
+              onClick={() => {
+                dispatchAction({ type: 'FOCUS_CARD', id: card.id }, 'touch');
+              }}
+              className="text-left hover:underline cursor-pointer"
+            >
+              {card.title}
+            </button>
+          </h2>
         </div>
 
         <div className="relative flex items-center gap-1">

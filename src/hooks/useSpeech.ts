@@ -79,11 +79,7 @@ export function useSpeech({
   const isSupported = getSpeechRecognitionConstructor() !== null;
   const [status, setStatus] = useState<SpeechStatus>(isSupported ? 'idle' : 'unsupported');
   const [transcript, setTranscript] = useState('');
-  const [errorMessage, setErrorMessage] = useState<string | null>(
-    isSupported
-      ? null
-      : 'Speech recognition is not supported in this browser. Type in the dock, or use keyboard, touch, or gestures.',
-  );
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const manualStopRef = useRef(false);
