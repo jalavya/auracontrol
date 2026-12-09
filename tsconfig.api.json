@@ -22,5 +22,5 @@
     "noFallthroughCasesInSwitch": true,
     "noUncheckedSideEffectImports": true
   },
-  "include": ["api", "src/lib/schemas.ts", "src/lib/actions.ts", "tests"]
+  "include": ["api", "src/lib/schemas.ts", "src/lib/actions.ts", "src/test/setup.ts", "tests"]
 }

@@ -17,6 +17,11 @@ export default defineConfig({
       reporter: ['text', 'html', 'lcov'],
       include: ['src/lib/**/*.ts', 'src/store/**/*.ts', 'src/hooks/**/*.ts', 'src/components/**/*.tsx', 'api/**/*.ts'],
       exclude: ['src/**/*.test.{ts,tsx}', 'src/test/**', 'tests/**'],
+      thresholds: {
+        'src/lib/**/*.ts': { lines: 70 },
+        'src/store/**/*.ts': { lines: 70 },
+        'api/**/*.ts': { lines: 70 },
+      },
     },
   },
 });

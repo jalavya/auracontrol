@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { SAMPLE_WORKSPACES } from './sampleWorkspaces';
+import { SAMPLE_WORKSPACES } from '../src/lib/sampleWorkspaces';
 import {
   AssistRequestSchema,
+  AssistResponseSchema,
+  HealthResponseSchema,
   IntentRequestSchema,
+  IntentResponseSchema,
   MAX_ASSIST_QUESTION_LENGTH,
   MAX_INTENT_LENGTH,
   MAX_STEP_DETAIL_LENGTH,
@@ -16,7 +19,7 @@ import {
   StepSchema,
   TimerSecondsSchema,
   WorkspaceSchema,
-} from './schemas';
+} from '../src/lib/schemas';
 
 describe('schemas', () => {
   it('validates all sample workspaces as valid Demo Mode workspaces', () => {
@@ -106,7 +109,7 @@ describe('schemas', () => {
     expect(result.success).toBe(false);
   });
 
-  it('validates IntentRequestSchema strictly', () => {
+  it('validates IntentRequestSchema and IntentResponseSchema strictly', () => {
     expect(
       IntentRequestSchema.safeParse({
         goal: 'Make pour-over coffee in 5 minutes',
@@ -123,6 +126,7 @@ describe('schemas', () => {
         language: 'en',
       }).success,
     ).toBe(false);
+
     expect(
       IntentRequestSchema.safeParse({
         goal: 'Valid goal',
@@ -130,6 +134,7 @@ describe('schemas', () => {
         language: 'en',
       }).success,
     ).toBe(false);
+
     expect(
       IntentRequestSchema.safeParse({
         goal: 'a'.repeat(MAX_INTENT_LENGTH + 1),
@@ -137,6 +142,7 @@ describe('schemas', () => {
         language: 'en',
       }).success,
     ).toBe(false);
+
     expect(
       IntentRequestSchema.safeParse({
         goal: 'Valid intent',
@@ -145,9 +151,23 @@ describe('schemas', () => {
         extra: 123,
       }).success,
     ).toBe(false);
+
+    expect(
+      IntentResponseSchema.safeParse({
+        title: 'Pour-Over Coffee',
+        goal: 'Brew pour-over coffee cleanly',
+        category: 'cooking',
+        language: 'en',
+        steps: [
+          { id: 's-1', title: 'Boil water', detail: 'Heat filtered water to 93C.' },
+          { id: 's-2', title: 'Rinse filter', detail: 'Wet paper filter in dripper.' },
+          { id: 's-3', title: 'Bloom and pour', detail: 'Pour slowly in spirals.' },
+        ],
+      }).success,
+    ).toBe(true);
   });
 
-  it('validates AssistRequestSchema strictly', () => {
+  it('validates AssistRequestSchema, AssistResponseSchema, and HealthResponseSchema strictly', () => {
     expect(
       AssistRequestSchema.safeParse({
         mode: 'explain',
@@ -155,6 +175,7 @@ describe('schemas', () => {
         stepId: 'cook-1',
         stepTitle: 'Boil water',
         stepDetail: 'Bring salted water to a rolling boil.',
+        language: 'en',
         question: 'How much salt?',
       }).success,
     ).toBe(true);
@@ -179,6 +200,23 @@ describe('schemas', () => {
         question: 'q'.repeat(MAX_ASSIST_QUESTION_LENGTH + 1),
       }).success,
     ).toBe(false);
+
+    expect(
+      AssistResponseSchema.safeParse({
+        title: 'Step Explanation',
+        answer: 'Salting the water seasons the pasta from within.',
+        keyPoints: ['Use 1 tablespoon per pot', 'Wait for a rolling boil'],
+      }).success,
+    ).toBe(true);
+
+    expect(
+      HealthResponseSchema.safeParse({
+        ok: true,
+        geminiConfigured: false,
+        modelConfigured: true,
+        appOriginConfigured: false,
+      }).success,
+    ).toBe(true);
   });
 
   it('validates TimerSecondsSchema bounds', () => {

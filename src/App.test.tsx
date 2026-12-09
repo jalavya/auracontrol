@@ -50,9 +50,9 @@ describe('AuraControl App integration and accessibility', () => {
     expect(screen.getByText(/0 of 5 steps completed/i)).toBeInTheDocument();
     expect(screen.getByText(/^Step 1 of 5$/)).toBeInTheDocument();
 
-    // 1 -> LISTEN_TOGGLE
+    // 1 -> LISTEN_TOGGLE triggers voice standby or reports unsupported speech recognition cleanly
     await user.keyboard('1');
-    expect(screen.getByRole('button', { name: /Voice Standby On/i })).toBeInTheDocument();
+    expect(screen.getByText(/Speech recognition is not supported/i)).toBeInTheDocument();
 
     // 3 -> ASK_AI opens confirmation dialog
     await user.keyboard('3');

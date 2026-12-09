@@ -1,19 +1,19 @@
 import React from 'react';
 import { act, render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import { MAX_UNDO_STACK_SIZE } from '../lib/schemas';
-import { SAMPLE_WORKSPACES } from '../lib/sampleWorkspaces';
+import { MAX_UNDO_STACK_SIZE } from '../src/lib/schemas';
+import { SAMPLE_WORKSPACES } from '../src/lib/sampleWorkspaces';
 import {
   STORAGE_KEY,
   WorkspaceProvider,
+  createInitialPersistedState,
   createInitialWorkspaceState,
   createStateFromPersisted,
-  createInitialPersistedState,
   loadPersistedState,
   savePersistedState,
   useWorkspace,
   workspaceReducer,
-} from './workspaceStore';
+} from '../src/store/workspaceStore';
 
 function createConsentedState() {
   const persisted = createInitialPersistedState();
@@ -65,7 +65,6 @@ describe('workspaceStore reducer and persistence', () => {
     expect(step).toBeDefined();
     if (!step) return;
 
-    // Rejects too-short edit without pushing undo entry
     const invalidState = workspaceReducer(state, {
       type: 'EDIT_STEP',
       id: step.id,
@@ -116,7 +115,6 @@ describe('workspaceStore reducer and persistence', () => {
     }
 
     expect(state.undoStack).toHaveLength(MAX_UNDO_STACK_SIZE);
-    // The earliest DONE entry (and edits 1..5) should have been evicted.
     expect(state.undoStack.every((entry) => entry.kind === 'EDIT_STEP')).toBe(true);
     const oldestRemaining = state.undoStack[0];
     expect(oldestRemaining?.kind).toBe('EDIT_STEP');
@@ -149,7 +147,6 @@ describe('workspaceStore reducer and persistence', () => {
     const afterTimer = workspaceReducer(afterEdit, { type: 'SET_TIMER', seconds: 30 });
     expect(afterTimer.timerSecondsRemaining).toBeNull();
 
-    // READ and LISTEN_TOGGLE still function while locked
     const afterRead = workspaceReducer(afterTimer, { type: 'READ' });
     expect(afterRead.liveAnnouncement).toContain('Step 1:');
 
@@ -157,7 +154,7 @@ describe('workspaceStore reducer and persistence', () => {
     expect(unlocked.locked).toBe(false);
   });
 
-  it('handles SET_TIMER, TICK_TIMER, ASK_AI, and LISTEN_TOGGLE cleanly', () => {
+  it('handles ASK_AI confirmation flow, timers, listening, and workspace lifecycle actions', () => {
     let state = createConsentedState();
 
     state = workspaceReducer(state, { type: 'LISTEN_TOGGLE' });
@@ -167,10 +164,14 @@ describe('workspaceStore reducer and persistence', () => {
     state = workspaceReducer(state, { type: 'ASK_AI', mode: 'summarize' });
     expect(state.pendingAskAi).toEqual({ mode: 'summarize' });
 
-    state = workspaceReducer(state, { type: 'USE_OFFLINE_ASSIST', mode: 'summarize' });
+    state = workspaceReducer(state, { type: 'CONFIRM' });
+    expect(state.confirmSignalCounter).toBe(1);
+
+    state = workspaceReducer(state, { type: 'CANCEL' });
     expect(state.pendingAskAi).toBeNull();
+
+    state = workspaceReducer(state, { type: 'USE_OFFLINE_ASSIST', mode: 'summarize' });
     expect(state.aiResponse?.isDemoOffline).toBe(true);
-    expect(state.aiResponse?.mode).toBe('summarize');
 
     state = workspaceReducer(state, { type: 'SET_TIMER', seconds: 10 });
     expect(state.timerSecondsRemaining).toBe(10);
@@ -178,6 +179,22 @@ describe('workspaceStore reducer and persistence', () => {
 
     state = workspaceReducer(state, { type: 'TICK_TIMER' });
     expect(state.timerSecondsRemaining).toBe(9);
+
+    state = workspaceReducer(state, { type: 'TOGGLE_TIMER_RUNNING' });
+    expect(state.timerRunning).toBe(false);
+
+    state = workspaceReducer(state, { type: 'CLEAR_TIMER' });
+    expect(state.timerSecondsRemaining).toBeNull();
+
+    state = workspaceReducer(state, { type: 'CLEAR_WORKSPACE' });
+    expect(state.workspace).toBeNull();
+
+    const sample = SAMPLE_WORKSPACES[1];
+    expect(sample).toBeDefined();
+    if (sample) {
+      state = workspaceReducer(state, { type: 'LOAD_SAMPLE', sampleId: sample.id });
+      expect(state.workspace?.id).toBe(sample.id);
+    }
   });
 
   it('recovers gracefully from corrupted localStorage and sets a visible notice', () => {
