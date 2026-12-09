@@ -1,4 +1,4 @@
-import { HealthResponseSchema, type HealthResponse } from '../src/lib/schemas';
+import { HealthResponseSchema, type HealthResponse } from '../src/lib/agentSchema';
 import { createApiHandler, type HandlerEnv } from './_lib/handler';
 import type { RateLimiter } from './_lib/rateLimit';
 
@@ -8,7 +8,9 @@ export interface HealthHandlerDeps {
   env?: HandlerEnv;
 }
 
-export function createHealthHandler(deps: HealthHandlerDeps = {}): (request: Request) => Promise<Response> {
+export function createHealthHandler(
+  deps: HealthHandlerDeps = {},
+): (request: Request) => Promise<Response> {
   return createApiHandler<undefined, HealthResponse>({
     method: 'GET',
     rateLimiter: deps.rateLimiter,

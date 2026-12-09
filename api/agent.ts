@@ -1,19 +1,21 @@
-import { AssistRequestSchema, type AssistRequest, type AssistResponse } from '../src/lib/schemas';
+import { AgentRequestSchema, type AgentRequest, type AgentResponse } from '../src/lib/agentSchema';
 import { createApiHandler, type HandlerEnv } from './_lib/handler';
 import type { GeminiService } from './_lib/gemini';
 import type { RateLimiter } from './_lib/rateLimit';
 
-export interface AssistHandlerDeps {
+export interface AgentHandlerDeps {
   geminiService?: GeminiService;
   rateLimiter?: RateLimiter;
   clock?: () => number;
   env?: HandlerEnv;
 }
 
-export function createAssistHandler(deps: AssistHandlerDeps = {}): (request: Request) => Promise<Response> {
-  return createApiHandler<AssistRequest, AssistResponse>({
+export function createAgentHandler(
+  deps: AgentHandlerDeps = {},
+): (request: Request) => Promise<Response> {
+  return createApiHandler<AgentRequest, AgentResponse>({
     method: 'POST',
-    schema: AssistRequestSchema,
+    schema: AgentRequestSchema,
     geminiService: deps.geminiService,
     rateLimiter: deps.rateLimiter,
     clock: deps.clock,
@@ -22,12 +24,12 @@ export function createAssistHandler(deps: AssistHandlerDeps = {}): (request: Req
       if (!gemini) {
         throw new Error('Gemini service is not configured.');
       }
-      return gemini.generateAssist(input);
+      return gemini.runAgent(input);
     },
   });
 }
 
-const defaultHandler = createAssistHandler();
+const defaultHandler = createAgentHandler();
 
 export default {
   fetch: defaultHandler,

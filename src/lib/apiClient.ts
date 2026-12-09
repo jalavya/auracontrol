@@ -1,15 +1,11 @@
 import { z } from 'zod';
 import {
-  AssistResponseSchema,
+  AgentResponseSchema,
   HealthResponseSchema,
-  IntentResponseSchema,
-  WorkspaceSchema,
-  type AssistRequest,
-  type AssistResponse,
+  type AgentRequest,
+  type AgentResponse,
   type HealthResponse,
-  type IntentRequest,
-  type Workspace,
-} from './schemas';
+} from './agentSchema';
 
 export const DEFAULT_CLIENT_TIMEOUT_MS = 22_000;
 
@@ -89,7 +85,7 @@ async function requestJson<T>(
     } catch {
       throw new ApiClientError(
         response.ok
-          ? 'The server returned an unreadable response. Please try Demo Mode.'
+          ? 'Server returned unreadable data. Demo Mode remains available.'
           : `Request failed with status ${String(response.status)}.`,
         { status: response.status },
       );
@@ -99,9 +95,9 @@ async function requestJson<T>(
       const serverErr = ServerErrorSchema.safeParse(rawJson);
       const message =
         response.status === 429
-          ? 'Too many AI requests right now. Please wait a bit or switch to a Demo Mode workspace.'
+          ? 'Rate limit reached. Please wait a moment or use Demo Mode.'
           : response.status === 502
-            ? 'The AI service is unavailable or not configured here. You can continue using Demo Mode.'
+            ? 'AI service is unavailable or not configured. Switched to Demo Mode fallback.'
             : serverErr.success
               ? serverErr.data.error
               : `Request failed with status ${String(response.status)}.`;
@@ -110,7 +106,7 @@ async function requestJson<T>(
 
     const parsed = schema.safeParse(rawJson);
     if (!parsed.success) {
-      throw new ApiClientError('Server response did not match the expected format.');
+      throw new ApiClientError('Server response did not match the expected agent schema.');
     }
     return parsed.data;
   } catch (error) {
@@ -118,60 +114,31 @@ async function requestJson<T>(
       throw error;
     }
     if (wasTimeout()) {
-      throw new ApiClientError('The AI request timed out. You can retry or use Demo Mode.', {
+      throw new ApiClientError('AI request timed out. You can retry or use Demo Mode.', {
         isTimeout: true,
       });
     }
     if (options.signal?.aborted || (error instanceof DOMException && error.name === 'AbortError')) {
       throw new ApiClientError('Request cancelled.', { isCancelled: true });
     }
-    throw new ApiClientError(
-      'Network error reaching the AI endpoint. Demo Mode remains fully available.',
-    );
+    throw new ApiClientError('Network error reaching /api/agent. Demo Mode remains active.');
   } finally {
     cleanup();
   }
 }
 
-export async function generatePlanFromGoal(
-  payload: IntentRequest,
+export async function sendAgentMessage(
+  payload: AgentRequest,
   options?: { signal?: AbortSignal; timeoutMs?: number },
-): Promise<Workspace> {
-  const generated = await requestJson(
-    '/api/intent',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    },
-    IntentResponseSchema,
-    options,
-  );
-
-  const uniqueId = `plan-${Date.now().toString(36)}`;
-  return WorkspaceSchema.parse({
-    id: uniqueId,
-    title: generated.title,
-    goal: generated.goal,
-    category: generated.category,
-    language: generated.language,
-    isDemo: false,
-    steps: generated.steps,
-  });
-}
-
-export async function requestStepAssist(
-  payload: AssistRequest,
-  options?: { signal?: AbortSignal; timeoutMs?: number },
-): Promise<AssistResponse> {
+): Promise<AgentResponse> {
   return requestJson(
-    '/api/assist',
+    '/api/agent',
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     },
-    AssistResponseSchema,
+    AgentResponseSchema,
     options,
   );
 }
@@ -179,10 +146,5 @@ export async function requestStepAssist(
 export async function fetchApiHealth(
   options?: { signal?: AbortSignal; timeoutMs?: number },
 ): Promise<HealthResponse> {
-  return requestJson(
-    '/api/health',
-    { method: 'GET' },
-    HealthResponseSchema,
-    options,
-  );
+  return requestJson('/api/health', { method: 'GET' }, HealthResponseSchema, options);
 }

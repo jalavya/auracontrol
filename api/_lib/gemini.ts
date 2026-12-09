@@ -1,19 +1,11 @@
 import { GoogleGenAI, Type, type Schema } from '@google/genai';
 import type { z } from 'zod';
 import {
-  AssistResponseSchema,
-  IntentResponseSchema,
-  type AssistRequest,
-  type AssistResponse,
-  type IntentRequest,
-  type IntentResponse,
-} from '../../src/lib/schemas';
-import {
-  ASSIST_SYSTEM_INSTRUCTION,
-  INTENT_SYSTEM_INSTRUCTION,
-  buildAssistUserPrompt,
-  buildIntentUserPrompt,
-} from './prompts';
+  AgentResponseSchema,
+  type AgentRequest,
+  type AgentResponse,
+} from '../../src/lib/agentSchema';
+import { AGENT_SYSTEM_INSTRUCTION, buildAgentUserPrompt } from './prompts';
 
 export const DEFAULT_GEMINI_TIMEOUT_MS = 18_000;
 
@@ -28,60 +20,60 @@ export interface GeminiClient {
 }
 
 export interface GeminiService {
-  generateIntent(request: IntentRequest): Promise<IntentResponse>;
-  generateAssist(request: AssistRequest): Promise<AssistResponse>;
+  runAgent(request: AgentRequest): Promise<AgentResponse>;
 }
 
-const INTENT_JSON_SCHEMA: Schema = {
+const AGENT_JSON_SCHEMA: Schema = {
   type: Type.OBJECT,
   properties: {
-    title: { type: Type.STRING, description: 'Short workspace title (2 to 120 chars).' },
-    goal: { type: Type.STRING, description: 'Concise restatement of the goal (3 to 500 chars).' },
-    category: {
+    say: {
       type: Type.STRING,
-      enum: ['cooking', 'study', 'repair', 'custom'],
-      description: 'Best matching workspace category.',
+      description: 'Concise plain-text spoken reply (max 300 characters).',
     },
-    language: {
-      type: Type.STRING,
-      enum: ['en', 'hi'],
-      description: 'Language code of the output text.',
-    },
-    steps: {
+    actions: {
       type: Type.ARRAY,
+      description: 'At most 4 card operations.',
       items: {
         type: Type.OBJECT,
         properties: {
-          id: {
+          op: {
             type: Type.STRING,
-            description: 'Unique alphanumeric/hyphen/underscore identifier such as step-1.',
+            enum: [
+              'create_steps',
+              'create_checklist',
+              'create_note',
+              'create_timer',
+              'focus_card',
+              'close_card',
+              'read_card',
+            ],
           },
-          title: { type: Type.STRING, description: 'Actionable step title (2 to 120 chars).' },
-          detail: { type: Type.STRING, description: 'Clear step instructions (4 to 1200 chars).' },
-          durationSeconds: {
-            type: Type.INTEGER,
-            description: 'Optional estimated duration in seconds (0 or 5 to 3600).',
+          id: { type: Type.STRING },
+          title: { type: Type.STRING },
+          body: { type: Type.STRING },
+          seconds: { type: Type.INTEGER },
+          items: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          steps: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                title: { type: Type.STRING },
+                detail: { type: Type.STRING },
+                durationMin: { type: Type.INTEGER },
+              },
+              required: ['title', 'detail'],
+            },
           },
         },
-        required: ['id', 'title', 'detail'],
+        required: ['op'],
       },
     },
   },
-  required: ['title', 'goal', 'category', 'language', 'steps'],
-};
-
-const ASSIST_JSON_SCHEMA: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    title: { type: Type.STRING, description: 'Short heading for the helper reply.' },
-    answer: { type: Type.STRING, description: 'Helpful plain-text answer for the current step.' },
-    keyPoints: {
-      type: Type.ARRAY,
-      items: { type: Type.STRING },
-      description: '1 to 5 concise actionable bullet points.',
-    },
-  },
-  required: ['title', 'answer', 'keyPoints'],
+  required: ['say', 'actions'],
 };
 
 export function createSdkGeminiClient(apiKey: string): GeminiClient {
@@ -116,7 +108,10 @@ function stripOptionalCodeFence(raw: string): string {
   return trimmed;
 }
 
-function parseAndValidate<T>(rawText: string, schema: z.ZodType<T>): { ok: true; data: T } | { ok: false; error: string } {
+function parseAndValidate<T>(
+  rawText: string,
+  schema: z.ZodType<T>,
+): { ok: true; data: T } | { ok: false; error: string } {
   const cleaned = stripOptionalCodeFence(rawText);
   let parsedJson: unknown;
   try {
@@ -129,7 +124,9 @@ function parseAndValidate<T>(rawText: string, schema: z.ZodType<T>): { ok: true;
   if (!result.success) {
     return {
       ok: false,
-      error: result.error.issues.map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`).join('; '),
+      error: result.error.issues
+        .map((issue) => `${issue.path.join('.') || 'root'}: ${issue.message}`)
+        .join('; '),
     };
   }
   return { ok: true, data: result.data };
@@ -177,7 +174,7 @@ export function createGeminiService(options: {
       const repairPrompt = [
         'Your previous JSON output failed strict validation.',
         `Validation error: ${firstAttempt.error}`,
-        'Repair the response so it strictly satisfies the schema and constraints. Return JSON only.',
+        'Repair the response so it strictly satisfies the schema and constraints. Include only fields valid for each op. Return JSON only.',
         `Original request:\n${params.prompt}`,
       ].join('\n\n');
 
@@ -206,20 +203,12 @@ export function createGeminiService(options: {
   }
 
   return {
-    generateIntent(request: IntentRequest): Promise<IntentResponse> {
+    runAgent(request: AgentRequest): Promise<AgentResponse> {
       return runWithRepair({
-        systemInstruction: INTENT_SYSTEM_INSTRUCTION,
-        prompt: buildIntentUserPrompt(request),
-        responseSchema: INTENT_JSON_SCHEMA,
-        outputSchema: IntentResponseSchema,
-      });
-    },
-    generateAssist(request: AssistRequest): Promise<AssistResponse> {
-      return runWithRepair({
-        systemInstruction: ASSIST_SYSTEM_INSTRUCTION,
-        prompt: buildAssistUserPrompt(request),
-        responseSchema: ASSIST_JSON_SCHEMA,
-        outputSchema: AssistResponseSchema,
+        systemInstruction: AGENT_SYSTEM_INSTRUCTION,
+        prompt: buildAgentUserPrompt(request),
+        responseSchema: AGENT_JSON_SCHEMA,
+        outputSchema: AgentResponseSchema,
       });
     },
   };
