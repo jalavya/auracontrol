@@ -2,34 +2,36 @@
 
 ## Implemented Accessibility Features
 
-- **Skip Link & Landmarks:** Skip-to-main-content link targeting `<main id="main-content" tabIndex={-1}>`, plus `<header>`, `<main>`, `<nav aria-label="Workspace steps">`, `<aside aria-label="Hands-free gesture and voice controls">`, and `<footer>`.
-- **Heading Hierarchy:** Strict `h1 -> h2 -> h3` ordering across Welcome, Empty/Goal Form, Active Workspace, Step Card, and Dialogs.
-- **Focus Management & Traps:**
-  - Moving between steps moves focus to the active `<article>` step card (`StepCard.tsx`).
-  - `SettingsModal` and `AskAiDialog` trap `Tab` / `Shift+Tab`, close on `Escape`, and restore focus to the invoking control.
-  - High-visibility `:focus-visible` outlines (`3px solid var(--accent-focus)`).
-- **Debounced Polite Live Region:** One `aria-live="polite" aria-atomic="true"` region debounced (`150 ms`) in `src/App.tsx` for step changes, completion, lock state, and system notices.
-- **Touch Targets & Zoom:** Controls use `min-h-11` (`>= 44 px` height), and `<meta name="viewport">` does not disable pinch-zoom.
-- **Themes, Contrast & Typography:** Light, Dark, and High-Contrast modes (`>= 4.5:1` verified across all token pairs in `tests/accessibility.test.tsx`), text-size selector (`16px`, `18px`, `20px`), and `Reduce Motion` toggle + `@media (prefers-reduced-motion: reduce)`.
-- **WCAG 2.1.4 Character Key Shortcuts:** Single-character shortcuts (`1`–`5`, `P`, `R`, `L`) are ignored inside inputs/textareas and can be switched off in Settings while `ArrowLeft`, `ArrowRight`, and `Escape` remain active.
-- **No Colour-Only Status:** Step status, completion, lock, camera, and voice states pair badges/text labels and icons with colour.
+- **No-Camera Mode:** Every feature—agent chat, Demo Mode cards, keyboard shortcuts, dock controls, and timers—works with the camera off, denied, or unavailable.
+- **Decorative Media:** `<video>` and `<canvas>` layers carry `aria-hidden="true"`, and the DOM palm gesture badge is `aria-hidden="true"` so screen readers focus on real semantic controls.
+- **Focus Order & Landmarks:** Skip link (`Skip to controls` -> `#dock-input`), `<main>` ordered Dock then labelled `<section>` cards, and `<header>` HUD bar.
+- **Card Surface Contrast & High Contrast:** Cards use `>= 90%` opaque glass surfaces in standard themes and `100%` opaque surfaces in High-Contrast mode (`>= 4.5:1` contrast verified against card surface tokens in `tests/accessibility.test.tsx`, never measured against video).
+- **Reduced Motion:** Removes glows (`backdrop-filter: none`, `box-shadow: none`, canvas `shadowBlur = 0`) and animations under `prefers-reduced-motion` or the `Reduce Motion` setting.
+- **44 px Touch Targets & Zoom:** Interactive dock, card header, and modal buttons use `min-h-11` (`>= 44 px`); viewport zoom is never disabled.
+- **WCAG 2.1.4 Single-Key Shortcuts:** `1`–`5`, `P`, `R`, `L` can be switched off in Settings while `Escape` and modal/move-mode arrow keys remain active.
+- **Debounced Polite Live Region:** One `aria-live="polite" aria-atomic="true"` region (`150 ms` debounce) announces agent replies, step changes, move mode, and timer completion.
+
+## Accessible Dragging Alternatives
+
+Pointer dragging (`setPointerCapture`, `touch-action: none`) is never required to position cards:
+
+1. **Keyboard Move Mode:** Focus any card's `Move <title>` button and press `Enter` to activate Move Mode (announced via live region). Press `ArrowUp`/`ArrowDown`/`ArrowLeft`/`ArrowRight` to nudge (`Shift` + arrow for larger steps), then press `Enter` or `Escape` to exit.
+2. **Snap-to Menu:** Activate any card's `Snap <title> position` menu button and choose `Top Left`, `Top Right`, `Center`, `Bottom Left`, or `Bottom Right`.
+3. **Reset Layout:** Open the top-right `Menu` -> `Reset Layout` to restore non-overlapping default slots (cascaded and auto-collapsed on narrow phone viewports).
 
 ## Manual Keyboard Checklist
 
-1. Press `Tab` on initial load: verify `"Skip to main content"` appears visibly and moves focus to `<main>` on `Enter`.
-2. Open Settings with `Enter`, cycle `Tab` / `Shift+Tab` inside the modal (verify focus stays trapped), press `Escape` to close and verify focus returns to the `Settings` button.
-3. Enter a workspace, press `2` / `ArrowRight` and `P` / `ArrowLeft`: verify step changes and focus moves to the active step card.
-4. Press `4` (Done), `5` (Undo), `L` (Lock), `Escape` (Unlock), and `3` (opens Ask AI confirmation dialog).
-5. Inside Ask AI dialog, verify `Tab` cycles inside the dialog and `Escape` cancels.
-6. In Settings, uncheck `Single-Key Shortcuts` and verify `1`–`5`, `P`, `R`, `L` no longer trigger actions while `ArrowLeft`/`ArrowRight` and `Escape` still work.
+1. Press `Tab` on load -> verify `Skip to controls` jumps to `#dock-input`, then tabs through dock controls before floating cards.
+2. Trigger a Demo Mode scenario, tab to a card's `Move` button, press `Enter`, move with `ArrowRight` / `Shift+ArrowDown`, and press `Escape` to exit Move Mode.
+3. Open a card's `Snap` menu and move it to `Center`.
+4. Press `3` (`Victory` equivalent) -> confirm `AskAiDialog` traps `Tab` and closes on `Escape`.
+5. Open `Menu -> Settings`, disable `Single-Key Shortcuts`, and confirm `1`–`5`, `P`, `R`, `L` no longer fire.
 
 ## Screen Reader Advice
 
-- Test with NVDA + Firefox/Chrome on Windows or VoiceOver + Safari on macOS.
-- Confirm step changes are announced once via the debounced polite live region without cutting off card heading focus.
-- Confirm status alerts (`role="alert"`) for corrupted storage, camera denial, or API errors are announced immediately.
+- Test with NVDA (Chrome/Firefox on Windows) or VoiceOver (Safari on macOS).
+- Verify that agent replies and finished timers are announced once via the polite live region without interrupting active typing in `#dock-input`.
 
 ## Limitations & Conformance Statement
 
-- **No formal WCAG conformance claim:** While automated checks (`vitest-axe` / `axe-core` and programmatic `>= 4.5:1` contrast token tests) pass in CI, AuraControl has not undergone a manual screen-reader or assistive-technology audit by human testers and therefore makes **no formal WCAG 2.1/2.2 conformance claim**.
-- Native browser `<input type="checkbox">` controls in `SettingsModal` rely on browser default hit areas inside labelled rows; custom styling may vary across user agents.
+- **No formal WCAG conformance claim:** Automated `vitest-axe` checks and token contrast calculations pass in CI, but no human screen-reader or manual assistive-technology audit has been conducted in this environment.

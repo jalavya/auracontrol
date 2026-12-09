@@ -16,6 +16,7 @@ public/wasm/
 .vercel/
 playwright-report/
 test-results/
+test-output/
 *.tsbuildinfo
 
 # OS & editor files
